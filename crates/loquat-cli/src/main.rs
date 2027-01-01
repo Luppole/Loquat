@@ -1,0 +1,188 @@
+//! The `loquat` command.
+
+mod host;
+mod repl;
+
+use std::io::{self, IsTerminal};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::rc::Rc;
+
+use loquat::{Engine, Source};
+
+use crate::host::Terminal;
+
+const USAGE: &str = "\
+Usage: loquat [command]
+
+  <file> [args]        run a program
+  run <file> [args]    run a program
+  repl                 start an interactive prompt, the default
+  check <file>...      look for mistakes without running
+  test <path>...       run the test blocks of files, or of all files in a folder
+  disasm <file>        show the bytecode
+  eval <code>          run code from the command line
+  help                 show this text
+  version              show the version
+
+Use - as the file to read from standard input.";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        [] | ["repl"] => {
+            repl::run();
+            Ok(())
+        }
+        ["help" | "-h" | "--help"] => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        ["version" | "-V" | "--version"] => {
+            println!("loquat {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        ["eval" | "-e", code] => eval(code),
+        ["check", files @ ..] if !files.is_empty() => check(files),
+        ["test", paths @ ..] if !paths.is_empty() => test(paths),
+        ["disasm", file] => disassemble(file),
+        ["run", file, rest @ ..] => run(file, rest),
+        ["run" | "eval" | "-e" | "check" | "test" | "disasm", ..] => {
+            Err(format!("wrong arguments for `{}`\n\n{USAGE}", args[0]))
+        }
+        [option, ..] if option.starts_with('-') && *option != "-" => {
+            Err(format!("unknown option `{option}`\n\n{USAGE}"))
+        }
+        [file, rest @ ..] => run(file, rest),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{}", message.trim_end());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn load(path: &str) -> Result<Rc<Source>, String> {
+    let text = if path == "-" {
+        io::read_to_string(io::stdin())
+    } else {
+        std::fs::read_to_string(path)
+    };
+    match text {
+        Ok(text) => Ok(Source::new(path, text)),
+        Err(error) => Err(format!("cannot read {path}: {error}")),
+    }
+}
+
+fn render(error: &loquat::Diagnostic) -> String {
+    error.render(io::stderr().is_terminal())
+}
+
+fn engine(args: &[&str]) -> Engine {
+    let args = args.iter().map(|arg| arg.to_string()).collect();
+    Engine::new(Box::new(Terminal::new(args)))
+}
+
+fn run(file: &str, args: &[&str]) -> Result<(), String> {
+    let source = load(file)?;
+    let result = engine(args).run(&source);
+    result.map(|_| ()).map_err(|error| render(&error))
+}
+
+fn eval(code: &str) -> Result<(), String> {
+    let mut engine = engine(&[]);
+    let value = engine
+        .run(&Source::new("<eval>", code))
+        .map_err(|error| render(&error))?;
+    let text = engine.repr(value);
+    // Flush what the program printed before showing its value.
+    drop(engine);
+    if text != "nil" {
+        println!("{text}");
+    }
+    Ok(())
+}
+
+fn check(files: &[&str]) -> Result<(), String> {
+    let mut reports = Vec::new();
+    for file in files {
+        if let Err(error) = engine(&[]).compile(&load(file)?) {
+            reports.push(render(&error));
+        }
+    }
+    if reports.is_empty() {
+        println!("no mistakes found");
+        return Ok(());
+    }
+    Err(reports.join("\n"))
+}
+
+fn disassemble(file: &str) -> Result<(), String> {
+    let mut engine = engine(&[]);
+    let function = engine
+        .compile(&load(file)?)
+        .map_err(|error| render(&error))?;
+    print!("{}", engine.disassemble(&function));
+    Ok(())
+}
+
+fn test(paths: &[&str]) -> Result<(), String> {
+    let mut files = Vec::new();
+    for path in paths {
+        let path = Path::new(path);
+        if path.is_dir() {
+            find_programs(path, &mut files)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        } else {
+            files.push(path.to_path_buf());
+        }
+    }
+    let (mut passed, mut failed) = (0, 0);
+    for file in files {
+        let name = file.display().to_string();
+        let source = load(&name)?;
+        let results = match engine(&[]).run_tests(&source) {
+            Ok(results) => results,
+            Err(error) => {
+                failed += 1;
+                println!("FAIL {name}\n{}", render(&error));
+                continue;
+            }
+        };
+        for result in results {
+            match result.error {
+                None => {
+                    passed += 1;
+                    println!("ok   {name}: {}", result.name);
+                }
+                Some(error) => {
+                    failed += 1;
+                    println!("FAIL {name}: {}\n{}", result.name, render(&error));
+                }
+            }
+        }
+    }
+    println!("{passed} passed, {failed} failed");
+    if failed > 0 {
+        return Err("some tests failed".into());
+    }
+    Ok(())
+}
+
+fn find_programs(folder: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(folder)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<_, _>>()?;
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            find_programs(&path, files)?;
+        } else if path.extension().is_some_and(|e| e == "loq") {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
