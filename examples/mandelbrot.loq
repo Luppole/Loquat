@@ -1,0 +1,33 @@
+# The Mandelbrot set, in 256 colors.
+
+let width = 72
+let height = 30
+let limit = 60
+let colors = [22, 28, 64, 70, 106, 142, 178, 214, 220, 221, 222, 223, 230]
+
+# Counts the steps until a point escapes.
+fn steps(cx, cy) {
+    var x = 0.0
+    var y = 0.0
+    for step in 0..limit {
+        let x2 = x * x
+        let y2 = y * y
+        if x2 + y2 > 4.0 { return step }
+        y = 2.0 * x * y + cy
+        x = x2 - y2 + cx
+    }
+    limit
+}
+
+for row in 0..height {
+    var line = ""
+    for column in 0..width {
+        let n = steps(column / width * 3.0 - 2.2, row / height * 2.4 - 1.2)
+        line += if n == limit {
+            " "
+        } else {
+            "\e[38;5;{colors[n % len(colors)]}m█"
+        }
+    }
+    print(line + "\e[0m")
+}
