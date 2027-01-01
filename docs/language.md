@@ -321,3 +321,108 @@ print(x, y, others, name, years)   # prints: 1 2 [3, 4] Noa 30
 let ages = {Dan: 41, Noa: 30}
 print(ages.entries().map(fn([who, age]) => "{who}: {age}"))   # prints: ["Dan: 41", "Noa: 30"]
 ```
+
+## Generators
+
+A function that contains `yield` is a generator. It runs only as far as somebody
+asks for values, so it can be endless.
+
+```loq
+fn naturals() {
+    var n = 0
+    while true { yield n; n += 1 }
+}
+let squares = naturals() |> map(fn(n) => n * n)
+print(squares |> filter(fn(n) => n % 2 == 1) |> take(4))   # prints: [1, 9, 25, 49]
+```
+
+`map` and `filter` of a generator are generators too. Use `take` or `take_while`
+to end them, `list` to collect everything, and `next` to get one value. After the
+last value, `next` gives `nil`.
+
+## Errors
+
+`throw` throws any value, and `try` gives either the value of its block or that of
+the `catch` block.
+
+```loq
+fn parse(text) => try { int(text) } catch { 0 }
+print(parse("12"), parse("twelve"))   # prints: 12 0
+
+fn withdraw(balance, amount) {
+    if amount > balance { throw Error("not enough money") }
+    balance - amount
+}
+try {
+    withdraw(10, 50)
+} catch e {
+    print("failed: {e.message}")   # prints: failed: not enough money
+}
+```
+
+Mistakes at run time, such as dividing by zero, throw an `Error` with a `message`.
+An error that nobody catches ends the program and shows where it came from:
+
+```text
+error: cannot divide a string by an int
+ --> prices.loq:1:15
+  |
+1 | fn half(n) => n / 2
+  |               ^^^^^
+stack trace, innermost call first:
+  in half at prices.loq:1:15
+  in map at <prelude>:20:34
+  in <script> at prices.loq:4:7
+```
+
+## Modules
+
+`import` runs another file once and gives access to its top level. The path is
+relative to the file that imports it, and leaves out `.loq`.
+
+```loq
+import "shapes"
+import "shapes" as s
+print(shapes.circle(3))   # prints: Circle(r: 3)
+print(s.total())   # prints: 1
+```
+
+## Tests
+
+Tests live next to the code they check. `loquat test file.loq` runs them, and a
+normal run skips them.
+
+```loq
+fn slug(title) => title.lower().split().join("-")
+
+test "titles become slugs" {
+    assert slug("Hello World") == "hello-world"
+    assert slug("") == "", "an empty title is fine"
+}
+```
+
+A failed `assert` shows both sides:
+
+```loq
+assert 1 + 1 == 3   # error: with 2 on the left and 3 on the right
+```
+
+## Operators
+
+From the ones that bind tightest to the loosest:
+
+| Operators | Meaning |
+| --- | --- |
+| `f(x)` `xs[i]` `x.name` | call, index, field or method |
+| `**` | power, groups from the right |
+| `-x` | negation |
+| `*` `/` `//` `%` | multiply, divide, divide and round down, remainder |
+| `+` `-` | add, subtract. `+` also joins strings and lists |
+| `..` `..=` | range without and with its end |
+| `==` `!=` `<` `<=` `>` `>=` `in` `not in` | comparison |
+| `not` | logical not |
+| `and` | logical and |
+| `or` | logical or |
+| <code>&#124;></code> | pipe |
+
+Comparisons cannot be chained: write `a < b and b < c`.
