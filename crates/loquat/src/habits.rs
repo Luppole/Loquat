@@ -117,6 +117,8 @@ pub fn method_hint(name: &str) -> Option<&'static str> {
         "toString" | "to_string" => "write `str(x)`",
         "forEach" | "for_each" | "iter" => "write `for x in xs { ... }`",
         "items" | "entries" => "write `for key, value in map { ... }`",
+        "at" => "write `xs[i]`, or `rows[i][j]` for a list of lists",
+        "set" => "write `xs[i] = x`, or `rows[i][j] = x` for a list of lists",
         "toFixed" => "write `fixed(x, 2)`",
         _ => return None,
     })
