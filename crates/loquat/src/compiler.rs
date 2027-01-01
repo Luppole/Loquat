@@ -518,6 +518,10 @@ impl Compiler<'_> {
             );
         }
         for variant in &decl.variants {
+            for (i, field) in variant.fields.iter().enumerate() {
+                let hint = u8::try_from(i).unwrap_or(0);
+                self.globals.field_hints.insert(field.name.clone(), hint);
+            }
             let type_global = self.globals.new_slot();
             add(
                 &variant.name,
@@ -898,17 +902,19 @@ impl Compiler<'_> {
             }
             ExprKind::Binary(op, left, right) => {
                 self.expr(left, Use::Value)?;
-                match (op, small_int(right)) {
-                    (BinOp::Add, Some(n)) => {
-                        self.emit(Op::AddInt(n), span);
-                    }
-                    (BinOp::Sub, Some(n)) => {
-                        self.emit(Op::SubInt(n), span);
-                    }
-                    _ => {
-                        self.expr(right, Use::Value)?;
-                        self.emit(binary_op(*op), span);
-                    }
+                let fused = match (op, small_int(right), self.plain_local(right)) {
+                    (BinOp::Add, Some(n), _) => Some(Op::AddInt(n)),
+                    (BinOp::Sub, Some(n), _) => Some(Op::SubInt(n)),
+                    (BinOp::Add, _, Some(slot)) => Some(Op::AddLocal(slot)),
+                    (BinOp::Sub, _, Some(slot)) => Some(Op::SubLocal(slot)),
+                    (BinOp::Mul, _, Some(slot)) => Some(Op::MulLocal(slot)),
+                    _ => None,
+                };
+                if let Some(fused) = fused {
+                    self.emit(fused, span);
+                } else {
+                    self.expr(right, Use::Value)?;
+                    self.emit(binary_op(*op), span);
                 }
             }
             ExprKind::And(left, right) | ExprKind::Or(left, right) => {
@@ -938,15 +944,28 @@ impl Compiler<'_> {
                 if let Some(global) = self.module_member(receiver, name)? {
                     self.emit(Op::GetGlobal(global.slot), span);
                 } else {
-                    self.expr(receiver, Use::Value)?;
-                    let symbol = self.symbols.intern(&name.name);
-                    self.emit(Op::GetField(symbol), span);
+                    let (hint, symbol) = self.field_name(name);
+                    if let Some(slot) = self.plain_local(receiver) {
+                        let load = Op::FieldOfLocal {
+                            slot: slot as u16,
+                            hint,
+                            name: symbol,
+                        };
+                        self.emit(load, span);
+                    } else {
+                        self.expr(receiver, Use::Value)?;
+                        self.emit(Op::GetField { hint, name: symbol }, span);
+                    }
                 }
             }
             ExprKind::Index(receiver, index) => {
                 self.expr(receiver, Use::Value)?;
-                self.expr(index, Use::Value)?;
-                self.emit(Op::GetIndex, span);
+                if let Some(slot) = self.plain_local(index) {
+                    self.emit(Op::IndexByLocal(slot), span);
+                } else {
+                    self.expr(index, Use::Value)?;
+                    self.emit(Op::GetIndex, span);
+                }
             }
             ExprKind::Assign { target, op, value } => {
                 self.assign(target, *op, value, span)?;
@@ -1135,6 +1154,10 @@ impl Compiler<'_> {
                         return Ok(vec![self.emit(Op::JumpIfFalse(0), expr.span)]);
                     }
                 };
+                if let Some(test) = self.local_comparison(*op, left, right) {
+                    self.emit(test, expr.span);
+                    return Ok(vec![self.emit(Op::Jump(0), expr.span)]);
+                }
                 self.expr(left, Use::Value)?;
                 self.expr(right, Use::Value)?;
                 Ok(vec![self.emit(jump, expr.span)])
@@ -1148,6 +1171,40 @@ impl Compiler<'_> {
                 Ok(vec![self.emit(Op::JumpIfFalse(0), expr.span)])
             }
         }
+    }
+
+    /// The slot of a variable that is used directly, and not through a cell.
+    fn plain_local(&mut self, expr: &Expr) -> Option<u32> {
+        let ExprKind::Ident(name) = &expr.kind else {
+            return None;
+        };
+        let locals = &self.f().locals;
+        let local = locals.iter().rev().find(|l| l.name == *name)?;
+        (!local.is_cell).then_some(local.slot)
+    }
+
+    /// Comparing a local with another one or with a small number is so common,
+    /// above all in loops, that it has its own instructions.
+    fn local_comparison(&mut self, op: BinOp, left: &Expr, right: &Expr) -> Option<Op> {
+        let order = match op {
+            BinOp::Lt => Order::Less,
+            BinOp::Le => Order::LessOrEqual,
+            BinOp::Gt => Order::Greater,
+            BinOp::Ge => Order::GreaterOrEqual,
+            _ => return None,
+        };
+        let left = self.plain_local(left)? as u16;
+        if let Some(right) = small_int(right) {
+            return Some(Op::SkipIfInt { order, left, right });
+        }
+        let right = self.plain_local(right)?;
+        Some(Op::SkipIfLocals { order, left, right })
+    }
+
+    fn field_name(&mut self, name: &Ident) -> (u8, Symbol) {
+        let hint = self.globals.field_hints.get(&name.name);
+        let hint = hint.copied().unwrap_or(0);
+        (hint, self.symbols.intern(&name.name))
     }
 
     fn call(&mut self, callee: &Expr, args: &[Expr], usage: Use, span: Span) -> Compile<()> {
@@ -1293,14 +1350,14 @@ impl Compiler<'_> {
                     let message = "the contents of a module cannot be changed from outside";
                     return Err(self.error(target.span, message));
                 }
-                let symbol = self.symbols.intern(&name.name);
+                let (hint, name) = self.field_name(name);
                 self.expr(receiver, Use::Value)?;
                 if op.is_some() {
                     self.emit(Op::Dup, target.span);
-                    self.emit(Op::GetField(symbol), target.span);
+                    self.emit(Op::GetField { hint, name }, target.span);
                 }
                 self.assigned_value(op, value, span)?;
-                self.emit(Op::SetField(symbol), target.span);
+                self.emit(Op::SetField { hint, name }, target.span);
                 Ok(())
             }
             ExprKind::Index(receiver, index) => {
@@ -1682,6 +1739,7 @@ fn stack_effect(op: Op) -> i32 {
         | Op::GetCapture(_)
         | Op::GetCaptureCell(_)
         | Op::GetGlobal(_)
+        | Op::FieldOfLocal { .. }
         | Op::Closure(_)
         | Op::IsType { .. }
         | Op::IsList { .. }
@@ -1731,7 +1789,7 @@ fn stack_effect(op: Op) -> i32 {
         | Op::JumpIfNotLe(_)
         | Op::JumpIfNotGt(_)
         | Op::JumpIfNotGe(_)
-        | Op::SetField(_)
+        | Op::SetField { .. }
         | Op::AssertCompare(_) => -2,
         Op::SetIndex => -3,
         Op::Call(n) | Op::TailCall(n) => -(n as i32),
@@ -1748,7 +1806,13 @@ fn stack_effect(op: Op) -> i32 {
         | Op::JumpBack(_)
         | Op::JumpIfPassed { .. }
         | Op::Yield
-        | Op::GetField(_)
+        | Op::GetField { .. }
+        | Op::IndexByLocal(_)
+        | Op::AddLocal(_)
+        | Op::SubLocal(_)
+        | Op::MulLocal(_)
+        | Op::SkipIfLocals { .. }
+        | Op::SkipIfInt { .. }
         | Op::Type(_)
         | Op::NoMatch(_) => 0,
     }

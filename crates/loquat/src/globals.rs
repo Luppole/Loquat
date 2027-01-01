@@ -13,6 +13,9 @@ pub struct Globals {
     pub modules: Vec<HashMap<Name, Global>>,
     /// How many slots the virtual machine needs.
     pub count: u32,
+    /// Where a field with this name was last declared. The virtual machine
+    /// looks there first.
+    pub field_hints: HashMap<Name, u8>,
     /// The names of all methods on built-in types.
     pub method_names: HashSet<Name>,
 }
