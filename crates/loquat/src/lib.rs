@@ -36,6 +36,7 @@ pub mod map;
 pub mod natives;
 pub mod parser;
 pub mod symbol;
+mod types;
 pub mod value;
 pub mod vm;
 

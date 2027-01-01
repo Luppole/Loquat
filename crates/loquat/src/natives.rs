@@ -135,7 +135,7 @@ pub static NATIVES: &[Native] = &[
         Ok(Value::Nil)
     }),
     method(Kind::List, "copy", 0, 0, |cx, a| {
-        let items = list(cx, a[0]).clone();
+        let items = list(cx, a[0]).copy();
         Ok(cx.heap.alloc(Obj::List(items)))
     }),
     method(Kind::List, "contains", 1, 1, |cx, a| {
@@ -557,16 +557,23 @@ fn bits(cx: &mut Context, args: Args, f: fn(i64, i64) -> i64) -> NativeResult {
 // --- Lists ---
 
 fn push(cx: &mut Context, args: Args) -> NativeResult {
-    let items = list_mut(cx, args[0]);
-    let before = items.bytes();
-    args[1..].iter().for_each(|&item| items.push(item));
-    let grown = items.bytes().saturating_sub(before);
-    cx.heap.grew(grown);
+    for &item in &args[1..] {
+        let item = match list(cx, args[0]).accepts(item) {
+            true => item,
+            false => cx.conform_item(args[0], item)?,
+        };
+        let items = list_mut(cx, args[0]);
+        let before = items.bytes();
+        items.push(item);
+        let grown = items.bytes().saturating_sub(before);
+        cx.heap.grew(grown);
+    }
     Ok(Value::Nil)
 }
 
 fn insert(cx: &mut Context, args: Args) -> NativeResult {
     let index = integer(cx, args[1])?;
+    let item = cx.conform_item(args[0], args[2])?;
     let items = list_mut(cx, args[0]);
     // The position after the last item is allowed too.
     let at = if index == items.len() as i64 {
@@ -574,7 +581,7 @@ fn insert(cx: &mut Context, args: Args) -> NativeResult {
     } else {
         position(index, items.len()).ok_or_else(|| out_of_bounds(index, items.len()))?
     };
-    items.insert(at, args[2]);
+    items.insert(at, item);
     Ok(Value::Nil)
 }
 
@@ -597,7 +604,13 @@ fn extend(cx: &mut Context, args: Args) -> NativeResult {
     let Some(items) = cx.heap.as_list(args[1]) else {
         return Err(format!("expected a list, found {}", cx.a(args[1])));
     };
-    let items = items.clone();
+    let mut items = items.copy();
+    if let Some(ty) = list(cx, args[0]).item_type() {
+        if !items.holds(ty) {
+            let converted = items.iter().map(|item| cx.conform_item(args[0], item));
+            items = List::new(converted.collect::<Result<_, _>>()?);
+        }
+    }
     cx.heap.grew(items.bytes());
     list_mut(cx, args[0]).extend(&items);
     Ok(Value::Nil)

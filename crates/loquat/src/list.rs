@@ -6,26 +6,34 @@
 // Some code below is the same for numbers and for values, which need no conversion.
 #![allow(clippy::box_collection, clippy::useless_conversion)]
 
+use crate::types::TypeId;
 use crate::value::Value;
 
 /// The items are boxed so that their address stays the same when the heap
 /// moves the list. Compiled functions depend on that.
 #[derive(Clone, Debug)]
-pub enum List {
+pub enum Items {
     Any(Box<Vec<Value>>),
     Ints(Box<Vec<i64>>),
     Floats(Box<Vec<f64>>),
     Bools(Box<Vec<bool>>),
 }
 
+#[derive(Debug)]
+pub struct List {
+    items: Items,
+    /// Set once the list was used where only items of one type are allowed.
+    item_type: Option<TypeId>,
+}
+
 /// Runs the same code for the vector of every kind of list.
 macro_rules! each {
     ($list:expr, $items:ident => $code:expr) => {
         match $list {
-            List::Any($items) => $code,
-            List::Ints($items) => $code,
-            List::Floats($items) => $code,
-            List::Bools($items) => $code,
+            Items::Any($items) => $code,
+            Items::Ints($items) => $code,
+            Items::Floats($items) => $code,
+            Items::Bools($items) => $code,
         }
     };
 }
@@ -34,10 +42,10 @@ macro_rules! each {
 macro_rules! rebuild {
     ($list:expr, $items:ident => $code:expr) => {
         match $list {
-            List::Any($items) => List::Any(Box::new($code)),
-            List::Ints($items) => List::Ints(Box::new($code)),
-            List::Floats($items) => List::Floats(Box::new($code)),
-            List::Bools($items) => List::Bools(Box::new($code)),
+            Items::Any($items) => Items::Any(Box::new($code)),
+            Items::Ints($items) => Items::Ints(Box::new($code)),
+            Items::Floats($items) => Items::Floats(Box::new($code)),
+            Items::Bools($items) => Items::Bools(Box::new($code)),
         }
     };
 }
@@ -47,21 +55,21 @@ macro_rules! rebuild {
 macro_rules! with_item {
     ($list:expr, $value:expr, |$items:ident, $item:ident| $code:expr) => {
         match (&mut *$list, $value) {
-            (List::Ints($items), Value::Int($item)) => $code,
-            (List::Floats($items), Value::Float(item)) => {
+            (Items::Ints($items), Value::Int($item)) => $code,
+            (Items::Floats($items), Value::Float(item)) => {
                 let $item = item.get();
                 $code
             }
-            (List::Bools($items), Value::True) => {
+            (Items::Bools($items), Value::True) => {
                 let $item = true;
                 $code
             }
-            (List::Bools($items), Value::False) => {
+            (Items::Bools($items), Value::False) => {
                 let $item = false;
                 $code
             }
-            (list, $item) => {
-                let $items = list.generalize();
+            (items, $item) => {
+                let $items = items.generalize();
                 $code
             }
         }
@@ -89,25 +97,112 @@ impl From<bool> for Value {
     }
 }
 
-impl List {
-    /// Chooses the most compact way to store these items.
-    pub fn new(items: Vec<Value>) -> List {
+impl Items {
+    fn new(items: Vec<Value>) -> Items {
         fn all<T>(items: &[Value], f: fn(Value) -> Option<T>) -> Option<Box<Vec<T>>> {
             let items: Option<Vec<T>> = items.iter().map(|&item| f(item)).collect();
             items.map(Box::new)
         }
         let compact = match items.first() {
-            Some(Value::Int(_)) => all(&items, Value::as_int).map(List::Ints),
-            Some(Value::Float(_)) => all(&items, Value::as_float).map(List::Floats),
-            Some(Value::True | Value::False) => all(&items, Value::as_bool).map(List::Bools),
+            Some(Value::Int(_)) => all(&items, Value::as_int).map(Items::Ints),
+            Some(Value::Float(_)) => all(&items, Value::as_float).map(Items::Floats),
+            Some(Value::True | Value::False) => all(&items, Value::as_bool).map(Items::Bools),
             _ => None,
         };
-        compact.unwrap_or_else(|| List::Any(Box::new(items)))
+        compact.unwrap_or_else(|| Items::Any(Box::new(items)))
+    }
+
+    /// Whether a value can go in without changing how the items are stored.
+    #[inline]
+    fn fits(&self, value: Value) -> bool {
+        matches!(
+            (self, value),
+            (Items::Ints(_), Value::Int(_))
+                | (Items::Floats(_), Value::Float(_))
+                | (Items::Bools(_), Value::True | Value::False)
+        )
+    }
+
+    /// Makes room for values of any type.
+    #[cold]
+    fn generalize(&mut self) -> &mut Vec<Value> {
+        if !matches!(self, Items::Any(_)) {
+            let all = (0..each!(self, items => items.len())).filter_map(|i| self.get(i));
+            *self = Items::Any(Box::new(all.collect()));
+        }
+        match self {
+            Items::Any(items) => items,
+            _ => unreachable!("the list was just converted"),
+        }
     }
 
     #[inline]
+    fn get(&self, index: usize) -> Option<Value> {
+        each!(self, items => items.get(index).map(|&item| Value::from(item)))
+    }
+}
+
+impl From<Items> for List {
+    fn from(items: Items) -> List {
+        List {
+            items,
+            item_type: None,
+        }
+    }
+}
+
+/// The items of a list that has a type must be checked before they go in. See
+/// [`Context::conform_item`](crate::context::Context::conform_item).
+impl List {
+    /// Chooses the most compact way to store these items.
+    pub fn new(items: Vec<Value>) -> List {
+        Items::new(items).into()
+    }
+
+    pub fn item_type(&self) -> Option<TypeId> {
+        self.item_type
+    }
+
+    /// Whether the way the items are stored proves that they have a type.
+    pub fn holds(&self, ty: TypeId) -> bool {
+        matches!(
+            (&self.items, ty),
+            (Items::Ints(_), TypeId::INT)
+                | (Items::Floats(_), TypeId::FLOAT)
+                | (Items::Bools(_), TypeId::BOOL)
+        )
+    }
+
+    /// Lets only items of this type into the list from now on. The items it has
+    /// must be of that type, or are replaced with converted ones.
+    pub fn fix_type(&mut self, ty: TypeId, converted: Option<List>) {
+        if let Some(converted) = converted {
+            self.items = match (ty, converted.is_empty()) {
+                (TypeId::INT, true) => Items::Ints(Box::default()),
+                (TypeId::FLOAT, true) => Items::Floats(Box::default()),
+                (TypeId::BOOL, true) => Items::Bools(Box::default()),
+                _ => converted.items,
+            };
+            if !matches!(ty, TypeId::INT | TypeId::FLOAT | TypeId::BOOL) {
+                self.items.generalize();
+            }
+        }
+        self.item_type = Some(ty);
+    }
+
+    /// Whether an item can go in without any check or conversion.
+    #[inline]
+    pub fn accepts(&self, value: Value) -> bool {
+        self.item_type.is_none() || self.items.fits(value)
+    }
+
+    /// A list with the same items, which can become a list of another type.
+    pub fn copy(&self) -> List {
+        self.items.clone().into()
+    }
+    #[inline]
     pub fn len(&self) -> usize {
-        each!(self, items => items.len())
+        each!(&self.items, items => items.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -116,7 +211,7 @@ impl List {
 
     #[inline]
     pub fn get(&self, index: usize) -> Option<Value> {
-        each!(self, items => items.get(index).map(|&item| Value::from(item)))
+        each!(&self.items, items => items.get(index).map(|&item| Value::from(item)))
     }
 
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = Value> + '_ {
@@ -133,7 +228,7 @@ impl List {
         if index >= self.len() {
             return false;
         }
-        with_item!(self, value, |items, item| items[index] = item);
+        with_item!(&mut self.items, value, |items, item| items[index] = item);
         true
     }
 
@@ -142,87 +237,77 @@ impl List {
         if self.is_empty() {
             self.choose_kind(value);
         }
-        with_item!(self, value, |items, item| items.push(item));
+        with_item!(&mut self.items, value, |items, item| items.push(item));
     }
 
     pub fn insert(&mut self, index: usize, value: Value) {
-        with_item!(self, value, |items, item| items.insert(index, item));
+        with_item!(&mut self.items, value, |items, item| items
+            .insert(index, item));
     }
 
     pub fn pop(&mut self) -> Option<Value> {
-        each!(self, items => items.pop().map(Value::from))
+        each!(&mut self.items, items => items.pop().map(Value::from))
     }
 
     pub fn remove(&mut self, index: usize) -> Value {
-        each!(self, items => Value::from(items.remove(index)))
+        each!(&mut self.items, items => Value::from(items.remove(index)))
     }
 
     pub fn clear(&mut self) {
-        each!(self, items => items.clear());
+        each!(&mut self.items, items => items.clear());
     }
 
     pub fn extend(&mut self, other: &List) {
-        match (&mut *self, other) {
-            (List::Any(a), List::Any(b)) => a.extend_from_slice(b),
-            (List::Ints(a), List::Ints(b)) => a.extend_from_slice(b),
-            (List::Floats(a), List::Floats(b)) => a.extend_from_slice(b),
-            (List::Bools(a), List::Bools(b)) => a.extend_from_slice(b),
-            (list, _) => other.iter().for_each(|item| list.push(item)),
+        match (&mut self.items, &other.items) {
+            (Items::Any(a), Items::Any(b)) => a.extend_from_slice(b),
+            (Items::Ints(a), Items::Ints(b)) => a.extend_from_slice(b),
+            (Items::Floats(a), Items::Floats(b)) => a.extend_from_slice(b),
+            (Items::Bools(a), Items::Bools(b)) => a.extend_from_slice(b),
+            _ => other.iter().for_each(|item| self.push(item)),
         }
     }
 
     pub fn reversed(&self) -> List {
-        rebuild!(self, items => items.iter().rev().copied().collect())
+        rebuild!(&self.items, items => items.iter().rev().copied().collect()).into()
     }
 
     pub fn slice(&self, range: std::ops::Range<usize>) -> List {
-        rebuild!(self, items => items[range].to_vec())
+        rebuild!(&self.items, items => items[range].to_vec()).into()
     }
 
     pub fn repeat(&self, times: usize) -> List {
-        rebuild!(self, items => match items.as_slice() {
+        rebuild!(&self.items, items => match items.as_slice() {
             // Much faster than copying the item again and again.
             [item] => vec![*item; times],
             items => items.repeat(times),
         })
+        .into()
     }
 
     /// The memory that the items take, in bytes.
     pub fn bytes(&self) -> usize {
-        each!(self, items => items.capacity() * item_size(items))
+        each!(&self.items, items => items.capacity() * item_size(items))
     }
 
     /// The items if they can refer to other objects.
     pub fn values(&self) -> &[Value] {
-        match self {
-            List::Any(items) => items,
+        match &self.items {
+            Items::Any(items) => items,
             _ => &[],
         }
     }
 
     /// An empty list takes the kind of the first item that goes into it.
     fn choose_kind(&mut self, value: Value) {
-        *self = match (&*self, value) {
-            (List::Ints(_), Value::Int(_))
-            | (List::Floats(_), Value::Float(_))
-            | (List::Bools(_), Value::True | Value::False) => return,
-            (_, Value::Int(_)) => List::Ints(Box::default()),
-            (_, Value::Float(_)) => List::Floats(Box::default()),
-            (_, Value::True | Value::False) => List::Bools(Box::default()),
+        if self.item_type.is_some() || self.items.fits(value) {
+            return;
+        }
+        self.items = match value {
+            Value::Int(_) => Items::Ints(Box::default()),
+            Value::Float(_) => Items::Floats(Box::default()),
+            Value::True | Value::False => Items::Bools(Box::default()),
             _ => return,
         };
-    }
-
-    /// Makes room for values of any type.
-    #[cold]
-    fn generalize(&mut self) -> &mut Vec<Value> {
-        if !matches!(self, List::Any(_)) {
-            *self = List::Any(Box::new(self.to_vec()));
-        }
-        match self {
-            List::Any(items) => items,
-            _ => unreachable!("the list was just converted"),
-        }
     }
 }
 
@@ -240,13 +325,13 @@ mod tests {
 
     #[test]
     fn stores_equal_types_directly() {
-        assert!(matches!(ints(&[1, 2]), List::Ints(_)));
+        assert!(matches!(ints(&[1, 2]).items, Items::Ints(_)));
         let floats = List::new(vec![Value::float(1.5)]);
-        assert!(matches!(floats, List::Floats(_)));
+        assert!(matches!(floats.items, Items::Floats(_)));
         let bools = List::new(vec![Value::True, Value::False]);
-        assert!(matches!(bools, List::Bools(_)));
+        assert!(matches!(bools.items, Items::Bools(_)));
         let mixed = List::new(vec![Value::Int(1), Value::float(1.5)]);
-        assert!(matches!(mixed, List::Any(_)));
+        assert!(matches!(mixed.items, Items::Any(_)));
     }
 
     #[test]
@@ -259,7 +344,7 @@ mod tests {
         ] {
             let mut list = ints(&[1, 2, 3]);
             change(&mut list);
-            assert!(matches!(list, List::Any(_)), "{list:?}");
+            assert!(matches!(list.items, Items::Any(_)), "{list:?}");
         }
     }
 
@@ -267,10 +352,10 @@ mod tests {
     fn an_empty_list_takes_the_kind_of_its_first_item() {
         let mut list = List::new(vec![]);
         list.push(Value::float(1.0));
-        assert!(matches!(list, List::Floats(_)));
+        assert!(matches!(list.items, Items::Floats(_)));
         list.clear();
         list.push(Value::Int(1));
-        assert!(matches!(list, List::Ints(_)));
+        assert!(matches!(list.items, Items::Ints(_)));
     }
 
     #[test]

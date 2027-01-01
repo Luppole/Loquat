@@ -10,12 +10,13 @@ use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
-use crate::context::Context;
+use crate::context::{with_article, Context};
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
 use crate::list::List;
 use crate::map::Map;
 use crate::natives::{self, Native, NATIVES};
 use crate::symbol::Symbol;
+use crate::types::TypeId;
 use crate::value::*;
 
 const OVERFLOW: &str = "integer overflow: the result does not fit in 64 bits";
@@ -737,6 +738,30 @@ impl Vm {
                     }
                 }
 
+                Op::CheckParam { slot, ty, name } => {
+                    let at = base + usize::from(slot);
+                    let result = self.cx.conform(self.stack[at], ty);
+                    self.stack[at] = check!(result.map_err(|found| {
+                        self.wrong_type(ty, &format!("`{}`", self.cx.symbols.name(name)), &found)
+                    }));
+                }
+                Op::CheckValue { ty, name } => {
+                    let value = self.pop();
+                    let result = self.cx.conform(value, ty);
+                    let value = check!(result.map_err(|found| {
+                        self.wrong_type(ty, &format!("`{}`", self.cx.symbols.name(name)), &found)
+                    }));
+                    self.push(value);
+                }
+                Op::CheckResult(ty) => {
+                    let value = self.pop();
+                    let result = self.cx.conform(value, ty);
+                    let value = check!(result.map_err(|found| {
+                        self.wrong_type(ty, &format!("the result of `{}`", function.name), &found)
+                    }));
+                    self.push(value);
+                }
+
                 Op::List(count) => {
                     let items = self.stack.split_off(self.stack.len() - count as usize);
                     let list = self.cx.heap.alloc_list(items);
@@ -821,7 +846,9 @@ impl Vm {
                     let (target, index, value) = (self.peek(2), self.peek(1), self.peek(0));
                     let quick = match (target, index) {
                         (Value::Obj(id), Value::Int(i)) => match self.cx.heap.get_mut(id) {
-                            Obj::List(items) => items.set(i as usize, value),
+                            Obj::List(items) => {
+                                items.accepts(value) && items.set(i as usize, value)
+                            }
                             _ => false,
                         },
                         _ => false,
@@ -1113,6 +1140,10 @@ impl Vm {
                 if ty.fields.len() != args {
                     let fields = ty.fields.len();
                     return Err(arity_message(&ty.name, fields, fields, args).into());
+                }
+                let typed = !ty.field_types.is_empty();
+                if typed {
+                    self.conform_fields(id, first)?;
                 }
                 let fields = self.stack[first..].into();
                 let instance = self.cx.heap.alloc(Obj::Instance { ty: id, fields });
@@ -1416,10 +1447,50 @@ impl Vm {
             }
             _ => return Err(format!("cannot set a field of {}", self.cx.a(target)).into()),
         };
+        let value = match self.field_type(id, field) {
+            Some(ty) => self.conform_field(value, ty, name)?,
+            None => value,
+        };
         if let Obj::Instance { fields, .. } = self.cx.heap.get_mut(id) {
             fields[field] = value;
         }
         Ok(())
+    }
+
+    fn field_type(&self, instance: ObjId, field: usize) -> Option<TypeId> {
+        match self.cx.heap.get(instance) {
+            Obj::Instance { ty, .. } => self.cx.heap.ty(*ty).field_types.get(field).copied(),
+            _ => None,
+        }
+    }
+
+    fn conform_field(&mut self, value: Value, ty: TypeId, name: Symbol) -> Step<Value> {
+        let result = self.cx.conform(value, ty);
+        result.map_err(|found| {
+            self.wrong_type(
+                ty,
+                &format!("the field `{}`", self.cx.symbols.name(name)),
+                &found,
+            )
+            .into()
+        })
+    }
+
+    /// Checks the arguments of a constructor, which start at index `first`.
+    fn conform_fields(&mut self, ty: ObjId, first: usize) -> Step<()> {
+        for at in first..self.stack.len() {
+            let ty = self.cx.heap.ty(ty);
+            let (wanted, name) = (ty.field_types[at - first], ty.fields[at - first]);
+            self.stack[at] = self.conform_field(self.stack[at], wanted, name)?;
+        }
+        Ok(())
+    }
+
+    fn wrong_type(&self, ty: TypeId, what: &str, found: &str) -> String {
+        format!(
+            "{what} must be {}, {found}",
+            with_article(&self.cx.heap.types.name(ty))
+        )
     }
 
     fn index(&mut self, target: Value, index: Value) -> Step<Value> {
@@ -1516,6 +1587,7 @@ impl Vm {
                     let index = self.cx.a(index);
                     return Err(format!("a list is indexed by an int, not by {index}").into());
                 };
+                let value = self.cx.conform_item(target, value)?;
                 if let Obj::List(items) = self.cx.heap.get_mut(id) {
                     match natives::position(i, items.len()) {
                         Some(at) => {
@@ -1634,7 +1706,7 @@ impl Vm {
             let text = [&**a, &**b].concat();
             return Some(heap.alloc_str(text));
         }
-        let mut items = heap.as_list(a)?.clone();
+        let mut items = heap.as_list(a)?.copy();
         items.extend(heap.as_list(b)?);
         Some(heap.alloc(Obj::List(items)))
     }
@@ -1720,6 +1792,8 @@ impl Vm {
                 name: template.name.clone(),
                 parent: None,
                 fields: Vec::new(),
+                field_types: Vec::new(),
+                global: template.type_global,
                 methods: methods.clone(),
                 variants: Default::default(),
             })));
@@ -1734,6 +1808,8 @@ impl Vm {
                 name: variant.name.clone(),
                 parent,
                 fields: variant.fields.clone(),
+                field_types: variant.field_types.clone(),
+                global: variant.type_global,
                 methods: methods.clone(),
                 variants: Default::default(),
             })));

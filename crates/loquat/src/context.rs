@@ -135,12 +135,7 @@ impl Context {
         if self.heap.kind(value) == Kind::Nil {
             return "nil".into();
         }
-        let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
-            "an"
-        } else {
-            "a"
-        };
-        format!("{article} {name}")
+        with_article(&name)
     }
 
     // --- Map keys ---
@@ -180,7 +175,7 @@ impl Context {
     pub fn stored_key(&mut self, value: Value) -> Value {
         match self.heap.as_list(value) {
             Some(items) => {
-                let items = items.clone();
+                let items = items.copy();
                 self.heap.alloc(Obj::List(items))
             }
             None => value,
@@ -287,6 +282,18 @@ impl Context {
             Obj::Cell(value) => self.write_repr(out, *value, depth),
             Obj::Free(_) => out.push_str("<freed>"),
         }
+    }
+}
+
+pub fn with_article(name: &str) -> String {
+    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    };
+    match name {
+        "nil" | "any" => name.into(),
+        _ => format!("{article} {name}"),
     }
 }
 

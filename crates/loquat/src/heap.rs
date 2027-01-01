@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::list::List;
+use crate::types::Types;
 use crate::value::{Obj, ObjId, Type, Value};
 
 /// Collecting less memory than this is not worth the time.
@@ -37,6 +38,7 @@ pub struct Heap {
     debt: usize,
     threshold: usize,
     /// Strings in the program text. They are never freed.
+    pub types: Types,
     constants: HashMap<Rc<str>, ObjId>,
     worklist: Vec<ObjId>,
     stats: HeapStats,
@@ -51,6 +53,7 @@ impl Default for Heap {
             free: None,
             debt: 0,
             threshold: MIN_THRESHOLD,
+            types: Types::default(),
             constants: HashMap::new(),
             worklist: Vec::new(),
             stats: HeapStats::default(),
