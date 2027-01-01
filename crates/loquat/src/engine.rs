@@ -23,6 +23,8 @@ pub struct Engine {
     globals: Globals,
     /// The modules that were imported, by full name.
     modules: HashMap<String, ModuleState>,
+    /// Imported modules that were compiled but did not run yet.
+    pending: Vec<(String, Rc<Function>)>,
     /// The module that holds the variables of a REPL.
     repl_module: Option<usize>,
 }
@@ -46,6 +48,7 @@ impl Engine {
             vm: Vm::new(Context::new(host)),
             globals: Globals::new(),
             modules: HashMap::new(),
+            pending: Vec::new(),
             repl_module: None,
         };
         for native in NATIVES {
@@ -89,20 +92,33 @@ impl Engine {
 
     /// Runs a piece of a program that can use the names of earlier pieces.
     pub fn run_line(&mut self, source: &Rc<Source>) -> Result<Value, Diagnostic> {
-        let module = match self.repl_module {
-            Some(module) => module,
-            None => *self.repl_module.insert(self.globals.add_module()),
-        };
+        let module = self.repl_module();
         // A line that does not compile must not leave any names behind.
         let names = self.globals.modules[module].clone();
-        let compiled = match self.compile_in(source, module, true) {
-            Ok(compiled) => compiled,
+        match self.compile_in(source, module, true) {
+            Ok(compiled) => self.execute(&compiled.script),
             Err(error) => {
                 self.globals.modules[module] = names;
-                return Err(error);
+                Err(error)
             }
-        };
-        self.execute(&compiled.script)
+        }
+    }
+
+    /// Compiles code that can use the names of earlier lines, without running
+    /// it and without defining new names.
+    pub fn compile_line(&mut self, source: &Rc<Source>) -> Result<Rc<Function>, Diagnostic> {
+        let module = self.repl_module();
+        let names = self.globals.modules[module].clone();
+        let compiled = self.compile_in(source, module, true);
+        self.globals.modules[module] = names;
+        compiled.map(|compiled| compiled.script)
+    }
+
+    fn repl_module(&mut self) -> usize {
+        match self.repl_module {
+            Some(module) => module,
+            None => *self.repl_module.insert(self.globals.add_module()),
+        }
     }
 
     /// Checks a program without running it. Returns its code.
@@ -167,6 +183,12 @@ impl Engine {
     fn execute(&mut self, function: &Rc<Function>) -> Result<Value, Diagnostic> {
         let count = self.globals.count as usize;
         self.vm.globals.resize(count, Value::Undef);
+        for (name, script) in std::mem::take(&mut self.pending) {
+            if let Err(error) = self.vm.run(&script) {
+                self.modules.remove(&name);
+                return Err(error);
+            }
+        }
         self.vm.run(function)
     }
 
@@ -189,7 +211,7 @@ impl Engine {
         compiler::compile(&input, &mut self.globals, &mut cx.heap, &mut cx.symbols)
     }
 
-    /// Runs the modules that a program imports, unless they ran before.
+    /// Compiles the modules that a program imports, unless that happened before.
     fn import_modules(
         &mut self,
         source: &Rc<Source>,
@@ -214,11 +236,16 @@ impl Engine {
                 None => {
                     self.modules.insert(name.clone(), ModuleState::Loading);
                     let module = self.globals.add_module();
-                    let result = self.run_in(&Source::new(name.clone(), text), module, false);
-                    if let Err(error) = result {
-                        self.modules.remove(&name);
-                        return Err(error);
-                    }
+                    let source = Source::new(name.clone(), text);
+                    let compiled = match self.compile_in(&source, module, false) {
+                        Ok(compiled) => compiled,
+                        Err(error) => {
+                            self.modules.remove(&name);
+                            return Err(error);
+                        }
+                    };
+                    // Its own imports are in the list already, so they run first.
+                    self.pending.push((name.clone(), compiled.script));
                     self.modules.insert(name, ModuleState::Ready(module));
                     module
                 }
