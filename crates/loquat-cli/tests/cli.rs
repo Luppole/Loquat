@@ -1,0 +1,130 @@
+//! Runs the real `loquat` command.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+struct Output {
+    ok: bool,
+    out: String,
+    err: String,
+}
+
+fn loquat(args: &[&str], input: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_loquat"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    Output {
+        ok: output.status.success(),
+        out: String::from_utf8(output.stdout).unwrap(),
+        err: String::from_utf8(output.stderr).unwrap(),
+    }
+}
+
+/// Creates a folder with the given files, and returns its path.
+fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    for (file, text) in files {
+        std::fs::write(path.join(file), text).unwrap();
+    }
+    path
+}
+
+#[test]
+fn eval_shows_the_value() {
+    let run = loquat(&["eval", "print(\"hi\")\n[1, 2] |> sum"], "");
+    assert!(run.ok);
+    assert_eq!(run.out, "hi\n3\n");
+}
+
+#[test]
+fn programs_read_input_and_arguments() {
+    let program = "print(args())\nlet name = input(\"name? \")\nprint(\"hello {name}\", input())";
+    let folder = folder("input", &[("main.loq", program)]);
+    let file = folder.join("main.loq");
+    let run = loquat(&[file.to_str().unwrap(), "a", "--b"], "Noa\n");
+    assert_eq!(run.out, "[\"a\", \"--b\"]\nname? hello Noa nil\n");
+}
+
+#[test]
+fn errors_set_the_exit_code() {
+    let run = loquat(&["-"], "print(1)\nnil.x");
+    assert!(!run.ok);
+    assert_eq!(run.out, "1\n");
+    assert!(run.err.contains("nil has no field or method `x`"));
+    assert!(!loquat(&["--nope"], "").ok);
+    assert!(!loquat(&["run", "missing.loq"], "").ok);
+}
+
+#[test]
+fn modules_run_once_and_check_runs_nothing() {
+    let folder = folder(
+        "modules",
+        &[
+            (
+                "main.loq",
+                "import \"a\"\nimport \"b.loq\"\nprint(a.x + b.y)",
+            ),
+            ("a.loq", "import \"b\"\nprint(\"a runs\")\nlet x = b.y"),
+            ("b.loq", "print(\"b runs\")\nlet y = 21"),
+            ("loop.loq", "import \"loop\""),
+        ],
+    );
+    let main = folder.join("main.loq");
+    let run = loquat(&["run", main.to_str().unwrap()], "");
+    assert_eq!(run.out, "b runs\na runs\n42\n", "{}", run.err);
+    let check = loquat(&["check", main.to_str().unwrap()], "");
+    assert_eq!(check.out, "no mistakes found\n");
+    let cycle = loquat(&["check", folder.join("loop.loq").to_str().unwrap()], "");
+    assert!(cycle.err.contains("importing itself"), "{}", cycle.err);
+}
+
+#[test]
+fn test_blocks() {
+    let program = "fn double(x) => x * 2\n\
+        test \"works\" { assert double(2) == 4 }\n\
+        test \"fails\" { assert double(2) == 5 }";
+    let folder = folder("tests", &[("main.loq", program)]);
+    let run = loquat(&["test", folder.to_str().unwrap()], "");
+    assert!(!run.ok);
+    assert!(run.out.contains("main.loq: works"));
+    assert!(run.out.contains("with 4 on the left and 5 on the right"));
+    assert!(run.out.ends_with("1 passed, 1 failed\n"));
+}
+
+#[test]
+fn repl_keeps_names_and_recovers_from_errors() {
+    let input = "let x = 1\nfn f(a) {\n  a + x\n}\nf(2)\nlet y = oops\ny\nlet x = 10\nx\nf(2)\n";
+    let run = loquat(&["repl"], input);
+    let values: Vec<&str> = run
+        .out
+        .lines()
+        .skip(1)
+        .map(|line| line.trim_start_matches(['>', '.', ' ']))
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(values, ["3", "10", "3"], "{}", run.err);
+    assert!(run.err.contains("`oops` is not defined"));
+    assert!(run.err.contains("`y` is not defined"));
+}
+
+#[test]
+fn files_can_be_written_and_read() {
+    let folder = folder("files", &[]);
+    let path = folder.join("note.txt");
+    let path = path.to_str().unwrap();
+    let code = format!("write_file(\"{path}\", \"a\\nb\")\nread_file(\"{path}\").lines()");
+    assert_eq!(loquat(&["eval", &code], "").out, "[\"a\", \"b\"]\n");
+}
