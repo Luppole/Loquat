@@ -1,0 +1,14 @@
+[package]
+name = "loquat-cli"
+description = "The command line tool of the Loquat programming language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "loquat"
+path = "src/main.rs"
+
+[dependencies]
+loquat = { path = "../loquat" }
