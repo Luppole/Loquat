@@ -225,3 +225,99 @@ as functions, so choose what reads best:
 print([3, 1, 2].sort(), sort([3, 1, 2]))   # prints: [1, 2, 3] [1, 2, 3]
 print("a,b".split(","), "a,b" |> split(","))   # prints: ["a", "b"] ["a", "b"]
 ```
+
+## Structs
+
+A struct lists its fields. Its name is the function that makes one. Names of types
+start with a capital letter.
+
+```loq
+struct Vec(x, y) {
+    fn zero() => Vec(0, 0)
+    fn length(self) => sqrt(self.x ** 2 + self.y ** 2)
+    fn +(self, other) => Vec(self.x + other.x, self.y + other.y)
+}
+let v = Vec(3, 4)
+v.x += 3
+print(v, v.y)   # prints: Vec(x: 6, y: 4) 4
+print(Vec(3, 4).length(), Vec.zero())   # prints: 5.0 Vec(x: 0, y: 0)
+print(Vec(1, 2) + Vec(3, 4))   # prints: Vec(x: 4, y: 6)
+```
+
+Methods take `self` first. Functions without `self` are called on the type. A
+method named after an operator defines that operator.
+
+A method remembers its object, so `let length = v.length` gives a function that
+can be called later.
+
+## Enums and match
+
+An enum is a value that is one of several variants. Variants can hold fields.
+
+```loq
+enum Shape {
+    Circle(radius)
+    Rect(width, height)
+    Empty
+
+    fn area(self) => match self {
+        Circle(r) => pi * r ** 2
+        Rect(w, h) => w * h
+        Empty => 0
+    }
+}
+print(Rect(2, 3).area(), Empty)   # prints: 6 Empty
+```
+
+The compiler checks that a `match` on an enum covers every variant. Adding a
+variant later points out each place that has to handle it:
+
+```loq
+enum Light { Red, Yellow, Green }
+fn next(light) => match light {   # error: does not cover `Yellow`
+    Red => Green
+    Green => Red
+}
+```
+
+## Patterns
+
+| Pattern | Matches |
+| --- | --- |
+| `1`, `"hi"`, `nil` | that value |
+| `1..10`, `1..=9` | a number in the range |
+| `name` | anything, and names it |
+| `_` | anything |
+| `[a, b]`, `[first, ..rest]` | a list |
+| `{name, age: 18..=99}` | a map or a struct with these fields |
+| `Circle(r)` | that struct or variant |
+| `Shape` | any variant of the enum |
+| <code>1 &#124; 2</code> | either side |
+
+An `if` after a pattern adds a condition.
+
+```loq
+fn describe(value) => match value {
+    0 => "zero"
+    1 | 2 | 3 => "small"
+    [] => "empty"
+    [only] => "just {only}"
+    [first, .., last] => "{first} to {last}"
+    {name} => "called {name}"
+    n if type(n) == "int" and n < 0 => "negative"
+    _ => "something else"
+}
+print(describe(2), describe(-5))   # prints: small negative
+print(describe([1, 2, 3]), describe({name: "Noa"}))   # prints: 1 to 3 called Noa
+```
+
+`let`, `for` and parameters take patterns too:
+
+```loq
+let [x, y, ..others] = [1, 2, 3, 4]
+let {name, age: years} = {name: "Noa", age: 30}
+print(x, y, others, name, years)   # prints: 1 2 [3, 4] Noa 30
+
+let ages = {Dan: 41, Noa: 30}
+print(ages.entries().map(fn([who, age]) => "{who}: {age}"))   # prints: ["Dan: 41", "Noa: 30"]
+```
