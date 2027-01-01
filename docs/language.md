@@ -458,7 +458,7 @@ From the ones that bind tightest to the loosest:
 | Operators | Meaning |
 | --- | --- |
 | `f(x)` `xs[i]` `x.name` | call, index, field or method |
-| `**` | power, groups from the right |
+| `**` | power, groups from the right. An int needs an exponent of 0 or more |
 | `-x` | negation |
 | `*` `/` `//` `%` | multiply, divide, divide and round down, remainder |
 | `+` `-` | add, subtract. `+` also joins strings and lists |

@@ -98,7 +98,6 @@ impl<'a> Module<'a> {
             scopes: vec![Vec::new()],
             returns: candidate.returns,
             declared: candidate.returns.is_some(),
-            is_fast: candidate.decl.is_fast,
             loops: 0,
             problems: Vec::new(),
             m: self,
@@ -222,7 +221,6 @@ struct Lowerer<'m, 'a> {
     returns: Option<TypeId>,
     /// Whether the function says what it returns.
     declared: bool,
-    is_fast: bool,
     loops: usize,
     problems: Vec<Problem>,
 }
@@ -1072,7 +1070,7 @@ impl Lowerer<'_, '_> {
         let fits = match (ty, value.ty) {
             (_, NEVER) => true,
             (TypeId::FLOAT, TypeId::INT | TypeId::FLOAT) => true,
-            (TypeId::INT, TypeId::INT) => op != BinOp::Div && op != BinOp::Pow,
+            (TypeId::INT, TypeId::INT) => op != BinOp::Div,
             _ => false,
         };
         if fits {
@@ -1124,13 +1122,8 @@ impl Lowerer<'_, '_> {
             if a == TypeId::FLOAT || b == TypeId::FLOAT {
                 return binary(self.to_float(left), self.to_float(right), TypeId::FLOAT);
             }
-            return match (op, &right.kind) {
-                (BinOp::Div, _) => binary(left, right, TypeId::FLOAT),
-                (BinOp::Pow, ExprKind::Int(n)) if *n >= 0 => binary(left, right, TypeId::INT),
-                (BinOp::Pow, _) if !self.is_fast => {
-                    let message = "whether this is an int depends on the exponent";
-                    self.beyond(span, message, "write `float(x) ** n` for a float")
-                }
+            return match op {
+                BinOp::Div => binary(left, right, TypeId::FLOAT),
                 _ => binary(left, right, TypeId::INT),
             };
         }
