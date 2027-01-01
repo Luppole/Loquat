@@ -100,15 +100,15 @@ python3 -m http.server --directory web/dist   # open http://localhost:8000
 ## Speed
 
 Loquat is in the same range as CPython. It is twice as fast at allocating small
-objects, about equal on calls and text, and half as fast on `sieve`, which mostly
+objects, about equal on calls and text, and 0.6 times as fast on `sieve`, which mostly
 reads and writes a big list.
 
 | Benchmark | Loquat | Python 3.13 | Speedup |
 | --- | ---: | ---: | ---: |
-| fib, recursive calls | 0.27 s | 0.26 s | 1.0x |
-| nbody, float math on fields | 0.44 s | 0.40 s | 0.9x |
-| sieve, list access | 1.22 s | 0.66 s | 0.5x |
-| trees, allocating objects | 0.34 s | 0.74 s | 2.2x |
+| fib, recursive calls | 0.26 s | 0.26 s | 1.0x |
+| nbody, float math on fields | 0.43 s | 0.40 s | 0.9x |
+| sieve, list access | 1.12 s | 0.68 s | 0.6x |
+| trees, allocating objects | 0.31 s | 0.70 s | 2.3x |
 | words, strings and maps | 0.17 s | 0.17 s | 1.0x |
 
 Best of 3 runs on a 2.1 GHz Xeon, including the time to start. The programs are in [benchmarks](benchmarks),
