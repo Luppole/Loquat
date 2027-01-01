@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Loquat playground</title>
+    <meta name="description" content="Write and run Loquat, a small programming language, in your browser" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/spline-sans-mono.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1><img src="icon.svg" alt="" width="24" height="24" />Loquat</h1>
+      <label class="select">
+        <span class="hidden">Examples</span>
+        <select id="examples">
+          <option value="">Examples</option>
+        </select>
+      </label>
+      <a href="https://github.com/Luppole/Loquat/blob/main/docs/language.md">Language guide</a>
+      <a href="https://github.com/Luppole/Loquat">GitHub</a>
+      <div class="actions">
+        <button id="share" type="button">Copy link</button>
+        <button id="run" type="button" class="primary" title="Ctrl or ⌘ and Enter">Run</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="editor" aria-label="Program">
+        <div id="scroller">
+          <div id="gutter" aria-hidden="true"></div>
+          <div class="sheet">
+            <div id="mark-current" class="mark"></div>
+            <div id="mark-linked" class="mark" hidden></div>
+            <div id="mark-error" class="mark" hidden></div>
+            <pre id="colored" aria-hidden="true"></pre>
+            <textarea
+              id="code"
+              aria-label="Program"
+              aria-describedby="tab-help"
+              spellcheck="false"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              wrap="off"
+            ></textarea>
+          </div>
+        </div>
+        <p id="tab-help" class="hidden">Press Escape and then Tab to leave the editor.</p>
+      </section>
+
+      <section class="result" aria-label="Result">
+        <div class="bar">
+          <div role="tablist" aria-label="Result">
+            <button type="button" role="tab" id="tab-output" data-panel="output" aria-controls="output" aria-selected="true">Output</button>
+            <button type="button" role="tab" id="tab-bytecode" data-panel="bytecode" aria-controls="bytecode" aria-selected="false" tabindex="-1">Bytecode</button>
+          </div>
+          <p class="meta"><span id="status" role="status"></span><kbd id="shortcut">Ctrl Enter</kbd></p>
+        </div>
+        <div id="output" role="tabpanel" aria-labelledby="tab-output" tabindex="0"></div>
+        <div id="bytecode" role="tabpanel" aria-labelledby="tab-bytecode" tabindex="0" hidden></div>
+      </section>
+    </main>
+  </body>
+</html>
