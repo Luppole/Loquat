@@ -4,6 +4,8 @@
 //! - `# error: text` marks the line that the error points at. The text is a
 //!   part of the message or of the hint.
 //!
+//! The code blocks in `docs` are checked in the same way.
+//!
 //! Every program runs twice. The second time, the garbage collector runs as
 //! often as it can, which turns a missing root into a wrong result.
 
@@ -43,8 +45,7 @@ fn after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
     line.split_once(marker).map(|(_, rest)| rest.trim())
 }
 
-fn check(path: &Path, stress: bool) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+fn check(text: &str, stress: bool) -> Result<(), String> {
     let expected: Vec<&str> = text
         .lines()
         .filter_map(|line| after(line, "# prints:"))
@@ -59,7 +60,7 @@ fn check(path: &Path, stress: bool) -> Result<(), String> {
     if stress {
         engine.stress_garbage_collector();
     }
-    let result = engine.run(&Source::new("test.loq", text.as_str()));
+    let result = engine.run(&Source::new("test.loq", text));
 
     let output = output.borrow();
     let printed: Vec<&str> = output.lines().map(str::trim_end).collect();
@@ -99,18 +100,49 @@ fn check_folder(name: &str) {
         .collect();
     paths.sort();
     assert!(!paths.is_empty());
+    check_all(paths.iter().map(|path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        (name.into_owned(), std::fs::read_to_string(path).unwrap())
+    }));
+}
+
+fn check_all(programs: impl Iterator<Item = (String, String)>) {
     let mut failures = Vec::new();
-    for path in &paths {
+    for (name, text) in programs {
         for stress in [false, true] {
-            if let Err(message) = check(path, stress) {
+            if let Err(message) = check(&text, stress) {
                 let mode = if stress { " (stressed)" } else { "" };
-                let name = path.file_name().unwrap().to_string_lossy();
                 failures.push(format!("--- {name}{mode}\n{message}"));
                 break;
             }
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+}
+
+/// Finds the code blocks of a document, with the line that each starts on.
+fn code_blocks(markdown: &str) -> Vec<(usize, String)> {
+    let mut blocks = Vec::new();
+    let mut lines = markdown.lines().enumerate();
+    while let Some((i, line)) = lines.next() {
+        if line == "```loq" {
+            let code = lines.by_ref().map(|(_, line)| line);
+            let code: Vec<&str> = code.take_while(|&line| line != "```").collect();
+            blocks.push((i + 1, code.join("\n")));
+        }
+    }
+    blocks
+}
+
+fn check_document(path: &str) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let blocks = code_blocks(&std::fs::read_to_string(root.join(path)).unwrap());
+    assert!(!blocks.is_empty());
+    check_all(
+        blocks
+            .into_iter()
+            .map(|(line, code)| (format!("{path}:{line}"), code)),
+    );
 }
 
 #[test]
@@ -126,4 +158,9 @@ fn library() {
 #[test]
 fn errors() {
     check_folder("errors");
+}
+
+#[test]
+fn language_guide() {
+    check_document("docs/language.md");
 }
