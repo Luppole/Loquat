@@ -6,7 +6,7 @@ members = ["crates/loquat", "crates/loquat-cli", "crates/loquat-wasm"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/Luppole/loquat"
+repository = "https://github.com/Luppole/Loquat"
 
 [profile.release]
 lto = "fat"
