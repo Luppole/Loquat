@@ -1,0 +1,6 @@
+import "shapes"
+import "shapes" as s
+let c = shapes.circle(3)
+print(c, s.total(), shapes.Dot)   # prints: Circle(r: 3) 1 Dot
+print(match c { shapes.Circle(r) => r, shapes.Dot => 0 })   # prints: 3
+print(5 |> s.circle())   # prints: Circle(r: 5)

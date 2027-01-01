@@ -1,0 +1,1 @@
+total = 2   # error: declare it first with `var total = ...`

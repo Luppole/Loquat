@@ -1,0 +1,67 @@
+print(add(1, 2), later())   # prints: 3 later
+fn add(a, b) => a + b
+fn later() { "later" }
+fn greet(name, greeting = "Hello", mark = greeting[0]) { "{greeting}, {name}{mark}" }
+print(greet("Noa"), greet("Noa", "Hi"), greet("Noa", "Hi", "!"))   # prints: Hello, NoaH Hi, NoaH Hi, Noa!
+fn early(n) {
+    if n > 0 { return "positive" }
+    "other"
+}
+print(early(1), early(0))   # prints: positive other
+fn nothing() {}
+print(nothing())   # prints: nil
+print((fn(x) => x * 2)(21))   # prints: 42
+
+# Closures share variables.
+fn counter() {
+    var n = 0
+    { up: fn() { n += 1; n }, get: fn() => n }
+}
+let c = counter()
+c.up()
+c.up()
+print(c.get(), counter().get())   # prints: 2 0
+
+# Each round of a loop has its own variables.
+var fs = []
+for i in 0..3 {
+    var j = i
+    fs.push(fn() { j += 10; [i, j] })
+}
+print(fs[0](), fs[0](), fs[2]())   # prints: [0, 10] [0, 20] [2, 12]
+
+# Captures reach through several functions.
+fn outer() {
+    var total = 0
+    let base = 100
+    fn middle() {
+        fn inner() { total += base }
+        inner()
+        inner()
+    }
+    middle()
+    total
+}
+print(outer())   # prints: 200
+
+# Local functions can call each other.
+fn parity(n) {
+    fn even(n) => if n == 0 { true } else { odd(n - 1) }
+    fn odd(n) => if n == 0 { false } else { even(n - 1) }
+    even(n)
+}
+print(parity(10), parity(7))   # prints: true false
+fn local_lambda(n) {
+    let fact = fn(n) => if n < 2 { 1 } else { n * fact(n - 1) }
+    fact(n)
+}
+print(local_lambda(10))   # prints: 3628800
+
+# Calls in tail position do not use up the stack.
+fn loop(n, total) {
+    if n == 0 { return total }
+    loop(n - 1, total + n)
+}
+print(loop(300_000, 0))   # prints: 45000150000
+fn deep(n) => if n == 0 { 0 } else { 1 + deep(n - 1) }
+print(deep(20_000))   # prints: 20000

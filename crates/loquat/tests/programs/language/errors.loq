@@ -1,0 +1,34 @@
+fn attempt(f) => try { f() } catch e { match e { Error(m) => "error: {m}", other => "thrown: {other}" } }
+print(attempt(fn() => 1 / 0))   # prints: error: division by zero
+print(attempt(fn() { throw {code: 5} }))   # prints: thrown: {code: 5}
+print(attempt(fn() => [1][5]))   # prints: error: index 5 is out of bounds for 1 item
+print(attempt(fn() => 1 + { throw "inside" }))   # prints: thrown: inside
+# Temporaries below a `try` survive.
+print(1 + try { throw 1 } catch { 10 } + 100)   # prints: 111
+fn nested() {
+    try {
+        try { throw "a" } catch e { throw e + "b" }
+    } catch e { e + "c" }
+}
+print(nested())   # prints: abc
+fn from_inside() {
+    for i in 0..10 {
+        try { if i == 3 { return i } } catch { return "never" }
+    }
+}
+print(from_inside())   # prints: 3
+var n = 0
+for i in 0..5 {
+    try {
+        if i == 1 { continue }
+        if i == 3 { break }
+        throw i
+    } catch e { n += e }
+}
+print(n)   # prints: 2
+fn endless(n) => 1 + endless(n + 1)
+print(attempt(fn() => endless(0)))   # prints: error: too many nested calls, is this recursion endless?
+print(attempt(fn() => Error("made here").message))   # prints: made here
+print(attempt(fn() { throw Error("custom") }))   # prints: error: custom
+try { assert 1 + 1 == 3 } catch e { print(e.message) }   # prints: assertion failed: `==` with 2 on the left and 3 on the right
+try { assert false, "told you" } catch e { print(e.message) }   # prints: assertion failed: told you

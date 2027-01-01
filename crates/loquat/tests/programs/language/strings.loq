@@ -1,0 +1,10 @@
+let name = "Loquat"
+print("Hello, {name}!")   # prints: Hello, Loquat!
+print("{1 + 2} and {"nested {name.upper()}"}")   # prints: 3 and nested LOQUAT
+print("map: {{a: 1}.a}")   # prints: map: 1
+print("quote\" brace\{\} \u{1F34A}")   # prints: quote" brace{} 🍊
+print("héllo"[1], "héllo"[-1], "héllo"[1..3], len("héllo"))   # prints: é o él 5
+print(["a\n", "\{"], "")   # prints: ["a\n", "\{"]
+for i, c in "aéb" { write(i, c, "") }
+print()   # prints: 0 a 1 é 2 b
+print("ell" in "hello", "z" not in "hello")   # prints: true true

@@ -1,0 +1,3 @@
+match 5 {   # error: no pattern matches 5
+    1 => 2
+}

@@ -1,0 +1,3 @@
+struct P(x, y)
+let p = P(1, 2)
+p.z   # error: a P has no field or method `z`

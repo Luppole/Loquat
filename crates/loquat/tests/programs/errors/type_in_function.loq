@@ -1,0 +1,3 @@
+fn f() {
+    struct P(x)   # error: types can only be declared at the top level
+}

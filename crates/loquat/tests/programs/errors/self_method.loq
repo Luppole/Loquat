@@ -1,0 +1,2 @@
+struct P(x) { fn make() => P(1) }
+P(1).make()   # error: has no `self` parameter

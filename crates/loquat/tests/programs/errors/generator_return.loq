@@ -1,0 +1,4 @@
+fn g() {
+    yield 1
+    return 2   # error: a generator cannot return a value
+}

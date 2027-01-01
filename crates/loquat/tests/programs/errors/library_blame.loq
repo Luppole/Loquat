@@ -1,0 +1,1 @@
+5 |> map(str)   # error: cannot loop over an int
