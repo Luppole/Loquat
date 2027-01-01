@@ -164,3 +164,27 @@ fn errors() {
 fn language_guide() {
     check_document("docs/language.md");
 }
+
+#[test]
+fn library_reference() {
+    check_document("docs/library.md");
+}
+
+#[test]
+fn library_reference_is_complete() {
+    let engine = Engine::new(Box::new(TestHost(Rc::default())));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/library.md");
+    let text = std::fs::read_to_string(path).unwrap();
+    let names = engine.builtin_names().into_iter();
+    let missing: Vec<_> = names
+        .filter(|name| {
+            let forms = [
+                format!("`{name}("),
+                format!(".{name}("),
+                format!("`{name}`"),
+            ];
+            !forms.iter().any(|form| text.contains(form))
+        })
+        .collect();
+    assert!(missing.is_empty(), "not documented: {missing:?}");
+}
