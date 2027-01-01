@@ -1,0 +1,4 @@
+fast fn inner(xs: [int], i: int) -> int => xs[i]   # error: in middle at test.loq:2
+fast fn middle(xs: [int]) -> int => inner(xs, 1) + inner(xs, 2)
+fast fn outer(xs: [int]) -> int => middle(xs)
+print(outer([1, 2]))
