@@ -1,0 +1,230 @@
+//! Ties the parser, the compiler and the virtual machine together.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::ast::{Name, Program, StmtKind};
+use crate::bytecode::Function;
+use crate::compiler::{self, Compiled, Input};
+use crate::context::Context;
+use crate::diagnostic::{Diagnostic, Source};
+use crate::globals::{GlobalKind, Globals, BUILTINS};
+use crate::heap::HeapStats;
+use crate::host::Host;
+use crate::natives::NATIVES;
+use crate::parser::parse;
+use crate::value::{Obj, Value};
+use crate::vm::Vm;
+
+/// An interpreter. Programs that run in the same engine share nothing but the
+/// standard library, except for lines given to [`Engine::run_line`].
+pub struct Engine {
+    vm: Vm,
+    globals: Globals,
+    /// The modules that were imported, by full name.
+    modules: HashMap<String, ModuleState>,
+    /// The module that holds the variables of a REPL.
+    repl_module: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum ModuleState {
+    /// The module imports itself, perhaps through other modules.
+    Loading,
+    Ready(usize),
+}
+
+#[derive(Debug)]
+pub struct TestResult {
+    pub name: String,
+    pub error: Option<Diagnostic>,
+}
+
+impl Engine {
+    pub fn new(host: Box<dyn Host>) -> Self {
+        let mut engine = Engine {
+            vm: Vm::new(Context::new(host)),
+            globals: Globals::new(),
+            modules: HashMap::new(),
+            repl_module: None,
+        };
+        for native in NATIVES {
+            if native.method_of.is_some() {
+                engine.globals.method_names.insert(native.name.into());
+                continue;
+            }
+            let name: Name = native.name.into();
+            let kind = GlobalKind::Value;
+            engine.globals.define(BUILTINS, &name, false, kind);
+            let value = engine.vm.cx.heap.alloc(Obj::Native(native));
+            engine.vm.globals.push(value);
+        }
+        let prelude = Source::new("<prelude>", include_str!("prelude.loq"));
+        if let Err(error) = engine.run_in(&prelude, BUILTINS, false) {
+            unreachable!("the prelude is broken: {}", error.render(false));
+        }
+        for (name, global) in &engine.globals.modules[BUILTINS] {
+            let symbol = engine.vm.cx.symbols.intern(name).0 as usize;
+            let fallbacks = &mut engine.vm.fallbacks;
+            if fallbacks.len() <= symbol {
+                fallbacks.resize(symbol + 1, None);
+            }
+            fallbacks[symbol] = Some(global.slot);
+        }
+        if let Some(Value::Obj(id)) = engine
+            .globals
+            .lookup(BUILTINS, "Error")
+            .map(|error| engine.vm.globals[error.slot as usize])
+        {
+            engine.vm.error_type = Some(id);
+        }
+        engine
+    }
+
+    /// Runs a program, and returns the value of its last expression.
+    pub fn run(&mut self, source: &Rc<Source>) -> Result<Value, Diagnostic> {
+        let module = self.globals.add_module();
+        self.run_in(source, module, false)
+    }
+
+    /// Runs a piece of a program that can use the names of earlier pieces.
+    pub fn run_line(&mut self, source: &Rc<Source>) -> Result<Value, Diagnostic> {
+        let module = match self.repl_module {
+            Some(module) => module,
+            None => *self.repl_module.insert(self.globals.add_module()),
+        };
+        // A line that does not compile must not leave any names behind.
+        let names = self.globals.modules[module].clone();
+        let compiled = match self.compile_in(source, module, true) {
+            Ok(compiled) => compiled,
+            Err(error) => {
+                self.globals.modules[module] = names;
+                return Err(error);
+            }
+        };
+        self.execute(&compiled.script)
+    }
+
+    /// Checks a program without running it. Returns its code.
+    pub fn compile(&mut self, source: &Rc<Source>) -> Result<Rc<Function>, Diagnostic> {
+        let module = self.globals.add_module();
+        Ok(self.compile_in(source, module, false)?.script)
+    }
+
+    /// Runs the top level of a program, and then each of its `test` blocks.
+    pub fn run_tests(&mut self, source: &Rc<Source>) -> Result<Vec<TestResult>, Diagnostic> {
+        let module = self.globals.add_module();
+        let compiled = self.compile_in(source, module, false)?;
+        self.execute(&compiled.script)?;
+        let results = compiled.tests.iter().map(|(name, function)| TestResult {
+            name: name.to_string(),
+            error: self.execute(function).err(),
+        });
+        Ok(results.collect())
+    }
+
+    pub fn disassemble(&self, function: &Function) -> String {
+        function.disassemble(&self.vm.cx.symbols, &|value| self.vm.cx.repr(value))
+    }
+
+    /// The text of a value as it would appear in a program.
+    pub fn repr(&self, value: Value) -> String {
+        self.vm.cx.repr(value)
+    }
+
+    pub fn heap_stats(&self) -> HeapStats {
+        self.vm.cx.heap.stats()
+    }
+
+    /// Collects garbage as often as possible, to find mistakes in the collector.
+    pub fn stress_garbage_collector(&mut self) {
+        self.vm.cx.heap.set_stress();
+    }
+
+    /// The names that a program can use without declaring them.
+    pub fn builtin_names(&self) -> Vec<String> {
+        let names = self.globals.modules[BUILTINS].keys();
+        let mut names: Vec<String> = names
+            .chain(&self.globals.method_names)
+            .filter(|name| !name.starts_with('_'))
+            .map(|name| name.to_string())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    fn run_in(
+        &mut self,
+        source: &Rc<Source>,
+        module: usize,
+        allow_redeclaration: bool,
+    ) -> Result<Value, Diagnostic> {
+        let compiled = self.compile_in(source, module, allow_redeclaration)?;
+        self.execute(&compiled.script)
+    }
+
+    fn execute(&mut self, function: &Rc<Function>) -> Result<Value, Diagnostic> {
+        let count = self.globals.count as usize;
+        self.vm.globals.resize(count, Value::Undef);
+        self.vm.run(function)
+    }
+
+    fn compile_in(
+        &mut self,
+        source: &Rc<Source>,
+        module: usize,
+        allow_redeclaration: bool,
+    ) -> Result<Compiled, Diagnostic> {
+        let program = parse(source)?;
+        let imports = self.import_modules(source, &program)?;
+        let input = Input {
+            source,
+            program: &program,
+            module,
+            imports: &imports,
+            allow_redeclaration,
+        };
+        let cx = &mut self.vm.cx;
+        compiler::compile(&input, &mut self.globals, &mut cx.heap, &mut cx.symbols)
+    }
+
+    /// Runs the modules that a program imports, unless they ran before.
+    fn import_modules(
+        &mut self,
+        source: &Rc<Source>,
+        program: &Program,
+    ) -> Result<HashMap<Name, usize>, Diagnostic> {
+        let mut imports = HashMap::new();
+        for stmt in &program.body.stmts {
+            let StmtKind::Import {
+                path, path_span, ..
+            } = &stmt.kind
+            else {
+                continue;
+            };
+            let error = |message: String| Diagnostic::new(source, *path_span, message);
+            let loaded = self.vm.cx.host.load_module(&source.name, path);
+            let (name, text) = loaded.map_err(error)?;
+            let module = match self.modules.get(&name) {
+                Some(ModuleState::Ready(module)) => *module,
+                Some(ModuleState::Loading) => {
+                    return Err(error(format!("`{path}` ends up importing itself")));
+                }
+                None => {
+                    self.modules.insert(name.clone(), ModuleState::Loading);
+                    let module = self.globals.add_module();
+                    let result = self.run_in(&Source::new(name.clone(), text), module, false);
+                    if let Err(error) = result {
+                        self.modules.remove(&name);
+                        return Err(error);
+                    }
+                    self.modules.insert(name, ModuleState::Ready(module));
+                    module
+                }
+            };
+            imports.insert(path.clone(), module);
+        }
+        Ok(imports)
+    }
+}
