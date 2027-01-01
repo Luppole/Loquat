@@ -1,0 +1,96 @@
+# A calculator that parses text into a tree, and evaluates it.
+
+enum Expr {
+    Number(value)
+    Negate(inner)
+    Binary(operator, left, right)
+}
+
+fn tokens(text) {
+    var i = 0
+    while i < len(text) {
+        if text[i] == " " {
+            i += 1
+        } else if text[i] in "0123456789." {
+            let start = i
+            while i < len(text) and text[i] in "0123456789." { i += 1 }
+            yield float(text[start..i])
+        } else {
+            yield text[i]
+            i += 1
+        }
+    }
+}
+
+let powers = {"+": 1, "-": 1, "*": 2, "/": 2, "^": 3}
+
+struct Parser(source, current) {
+    fn of(text) {
+        let source = tokens(text)
+        Parser(source, source.next())
+    }
+
+    fn advance(self) {
+        let token = self.current
+        self.current = self.source.next()
+        token
+    }
+
+    fn operand(self) => match self.advance() {
+        "-" => Negate(self.expression(2))
+        "(" => {
+            let inner = self.expression(0)
+            if self.advance() != ")" { throw Error("expected a closing parenthesis") }
+            inner
+        }
+        nil => throw Error("expected a number at the end")
+        n if type(n) == "float" => Number(n)
+        other => throw Error("did not expect {repr(other)}")
+    }
+
+    # Operators that bind tighter than `power` belong to this expression.
+    fn expression(self, power) {
+        var left = self.operand()
+        while powers.get(self.current, 0) > power {
+            let operator = self.advance()
+            # `2^3^2` groups to the right, and the others to the left.
+            let next = powers[operator] - (if operator == "^" { 1 } else { 0 })
+            left = Binary(operator, left, self.expression(next))
+        }
+        left
+    }
+}
+
+fn parse(text) {
+    let parser = Parser.of(text)
+    let tree = parser.expression(0)
+    if parser.current != nil { throw Error("did not expect {repr(parser.current)}") }
+    tree
+}
+
+fn evaluate(tree) => match tree {
+    Number(value) => value
+    Negate(inner) => -evaluate(inner)
+    Binary(operator, left, right) => {
+        let a = evaluate(left)
+        let b = evaluate(right)
+        match operator {
+            "+" => a + b
+            "-" => a - b
+            "*" => a * b
+            "/" => a / b
+            "^" => a ** b
+        }
+    }
+}
+
+for text in ["1 + 2 * 3", "(1 + 2) * 3", "2 ^ 3 ^ 2", "-4 / (1 + 1)", "2 * (3 + "] {
+    let answer = try { evaluate(parse(text)) } catch e { e.message }
+    print(text.pad_right(14), "=", answer)
+}
+
+test "operators group correctly" {
+    assert evaluate(parse("10 - 4 - 3")) == 3
+    assert evaluate(parse("2 + 3 * 4 ^ 2")) == 50
+    assert evaluate(parse("-2 ^ 2")) == -4
+}
