@@ -1345,6 +1345,23 @@ impl Compiler<'_> {
                     self.emit(Op::IncLocal { slot, by }, span);
                     return Ok(());
                 }
+                if let (
+                    Some(BinOp::Add),
+                    Some(from),
+                    Some(Place::Local {
+                        slot,
+                        is_cell: false,
+                        mutable: true,
+                    }),
+                ) = (op, self.plain_local(value), self.resolve(name))
+                {
+                    let quick = slot as u16;
+                    self.emit(Op::QuickAdd { slot: quick, from }, span);
+                    self.emit(Op::GetLocal(slot), target.span);
+                    self.emit(Op::AddLocal(from), span);
+                    self.emit(Op::SetLocal(slot), target.span);
+                    return Ok(());
+                }
                 if op.is_some() {
                     self.load(name, target.span)?;
                 }
@@ -1806,6 +1823,7 @@ fn stack_effect(op: Op) -> i32 {
         | Op::AddInt(_)
         | Op::SubInt(_)
         | Op::IncLocal { .. }
+        | Op::QuickAdd { .. }
         | Op::Neg
         | Op::Not
         | Op::Jump(_)

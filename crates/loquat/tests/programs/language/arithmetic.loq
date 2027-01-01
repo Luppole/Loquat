@@ -23,3 +23,12 @@ print(not true, not nil, not 0)   # prints: false true false
 print(nil or "default", 1 and 2, false and 1, 1 or 2)   # prints: default 2 false 1
 print(1 < 2 and 2 < 3, not 1 == 2)   # prints: true true
 print("apple" < "banana", [1, 2] < [1, 3], [1] < [1, 0])   # prints: true true true
+# Adding one variable to another works for every type that has `+`.
+struct Money(cents) { fn +(self, other) => Money(self.cents + other.cents) }
+fn twice(x) {
+    var total = x
+    total += x
+    total
+}
+print(twice(2), twice(1.5), twice("ab"), twice([1]), twice(Money(5)))   # prints: 4 3.0 abab [1, 1] Money(cents: 10)
+print(try { twice(9223372036854775807) } catch e { e.message })   # prints: integer overflow: the result does not fit in 64 bits

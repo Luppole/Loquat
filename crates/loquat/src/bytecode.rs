@@ -53,6 +53,12 @@ pub enum Op {
         slot: u16,
         by: i32,
     },
+    /// Adds one local to another, if both are integers or both are floats, and
+    /// skips the next three instructions. They do the same for other values.
+    QuickAdd {
+        slot: u16,
+        from: u32,
+    },
     /// Like `Add` and so on, with a local on the right.
     AddLocal(u32),
     SubLocal(u32),

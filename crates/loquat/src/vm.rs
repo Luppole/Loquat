@@ -17,6 +17,7 @@ use crate::natives::{self, Native, NATIVES};
 use crate::symbol::Symbol;
 use crate::value::*;
 
+const OVERFLOW: &str = "integer overflow: the result does not fit in 64 bits";
 const MAX_FRAMES: usize = 50_000;
 /// The longest string or list that `*` may create.
 const MAX_REPEAT: usize = 1 << 28;
@@ -546,7 +547,7 @@ impl Vm {
                     match self.stack[at] {
                         Value::Int(n) => match n.checked_add(by) {
                             Some(n) => self.stack[at] = Value::Int(n),
-                            None => check!(Err("integer overflow")),
+                            None => check!(Err(OVERFLOW)),
                         },
                         Value::Float(n) => self.stack[at] = Value::float(n.get() + by as f64),
                         other => {
@@ -560,11 +561,23 @@ impl Vm {
                         }
                     }
                 }
+                Op::QuickAdd { slot, from } => {
+                    let at = base + slot as usize;
+                    let sum = match (self.stack[at], self.stack[base + from as usize]) {
+                        (Value::Int(a), Value::Int(b)) => a.checked_add(b).map(Value::Int),
+                        (Value::Float(a), Value::Float(b)) => Some(Value::float(a.get() + b.get())),
+                        _ => None,
+                    };
+                    if let Some(sum) = sum {
+                        self.stack[at] = sum;
+                        ip += 3;
+                    }
+                }
                 Op::Neg => {
                     let value = match self.peek(0) {
                         Value::Int(n) => match n.checked_neg() {
                             Some(n) => Value::Int(n),
-                            None => check!(Err("integer overflow")),
+                            None => check!(Err(OVERFLOW)),
                         },
                         Value::Float(n) => Value::float(-n.get()),
                         other => check!(Err(format!("cannot negate {}", self.cx.a(other)))),
@@ -749,7 +762,7 @@ impl Vm {
                         }
                     };
                     let Some(end) = end.checked_add(i64::from(inclusive)) else {
-                        check!(Err("integer overflow"))
+                        check!(Err(OVERFLOW))
                     };
                     let range = self.cx.heap.alloc(Obj::Range(Range { start, end }));
                     self.replace2(range);
@@ -1550,7 +1563,7 @@ impl Vm {
                     BinOp::Pow if b < 0 && a != 0 => {}
                     BinOp::Pow if b < 0 => return Err("division by zero".into()),
                     _ => {
-                        let error = "integer overflow: the result does not fit in 64 bits";
+                        let error = OVERFLOW;
                         return Err(error.into());
                     }
                 }
