@@ -46,7 +46,7 @@ pub fn find(function: &Function) -> impl Fn(&Expr) -> bool {
 }
 
 /// Whether the garbage collector could run during an expression.
-fn allocates(expr: &Expr) -> bool {
+pub fn allocates(expr: &Expr) -> bool {
     let mut found = false;
     each_expr(expr, &mut |part| {
         found |= match part.kind {

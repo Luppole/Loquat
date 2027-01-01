@@ -44,6 +44,7 @@ pub struct Jit {
     offsets: Offsets,
     entries: HashMap<FuncId, Entry>,
     functions: HashMap<FuncId, Compiled>,
+    bodies: HashMap<FuncId, Rc<Function>>,
     sites: Vec<(FuncId, Span)>,
     messages: Vec<Rc<str>>,
     roots: Vec<u64>,
@@ -65,6 +66,16 @@ struct Effects {
     allocates: bool,
     /// Changes the length of a list.
     resizes: bool,
+    /// Puts another object into a list or a struct.
+    replaces: bool,
+}
+
+impl Effects {
+    fn add(&mut self, other: Effects) {
+        self.allocates |= other.allocates;
+        self.resizes |= other.resizes;
+        self.replaces |= other.replaces;
+    }
 }
 
 impl Jit {
@@ -100,6 +111,7 @@ impl Jit {
             offsets: Offsets::find().ok_or("the layout of lists is unusual")?,
             entries: HashMap::new(),
             functions: HashMap::new(),
+            bodies: HashMap::new(),
             sites: Vec::new(),
             messages: Vec::new(),
             roots: Vec::new(),
@@ -113,9 +125,12 @@ impl Jit {
         }
         let new = self.reachable(runtime, id);
         self.declare(runtime, &new)?;
+        self.bodies.extend(new.iter().cloned());
+        let bodies = std::mem::take(&mut self.bodies);
         for (id, function) in &new {
-            self.define(runtime, *id, function)?;
+            self.define(runtime, *id, function, &bodies)?;
         }
+        self.bodies = bodies;
         let entry = self.define_entry(runtime, id)?;
         self.module
             .finalize_definitions()
@@ -180,28 +195,43 @@ impl Jit {
         Ok(())
     }
 
+    /// What an expression does, without its parts. Functions have to be declared
+    /// before their effects are known.
+    fn effects_of(&self, expr: &Expr) -> Effects {
+        let mut effects = Effects::default();
+        match &expr.kind {
+            ExprKind::New(_) | ExprKind::List(_) | ExprKind::EmptyFor(_) => {
+                effects.allocates = true;
+            }
+            ExprKind::Builtin(builtin, _) => {
+                effects.allocates = roots::makes_object(*builtin);
+                effects.resizes = matches!(
+                    builtin,
+                    Builtin::Push
+                        | Builtin::Pop
+                        | Builtin::Insert
+                        | Builtin::Remove
+                        | Builtin::Clear
+                        | Builtin::Extend
+                );
+            }
+            ExprKind::SetIndex { value, .. } | ExprKind::SetField { value, .. } => {
+                let is_plain = [TypeId::INT, TypeId::FLOAT, TypeId::BOOL, TypeId::NIL];
+                effects.replaces = !is_plain.contains(&value.ty);
+            }
+            ExprKind::Call(id, _) => {
+                effects = self.functions.get(id).map_or(effects, |f| f.effects);
+            }
+            _ => {}
+        }
+        effects
+    }
+
     fn effects(&self, new: &[(FuncId, Rc<Function>)]) -> HashMap<FuncId, Effects> {
         let mut effects: HashMap<FuncId, Effects> = HashMap::new();
         for (id, function) in new {
             let mut own = Effects::default();
-            each_expr(&function.body, &mut |expr| match expr.kind {
-                ExprKind::New(_) | ExprKind::List(_) | ExprKind::EmptyFor(_) => {
-                    own.allocates = true;
-                }
-                ExprKind::Builtin(builtin, _) => {
-                    own.allocates |= roots::makes_object(builtin);
-                    own.resizes |= matches!(
-                        builtin,
-                        Builtin::Push
-                            | Builtin::Pop
-                            | Builtin::Insert
-                            | Builtin::Remove
-                            | Builtin::Clear
-                            | Builtin::Extend
-                    );
-                }
-                _ => {}
-            });
+            each_expr(&function.body, &mut |expr| own.add(self.effects_of(expr)));
             effects.insert(*id, own);
         }
         // A caller does everything that the functions it calls do.
@@ -213,8 +243,7 @@ impl Jit {
                     if let ExprKind::Call(callee, _) = expr.kind {
                         let known = self.functions.get(&callee).map(|f| f.effects);
                         let callee = known.or(effects.get(&callee).copied()).unwrap_or_default();
-                        all.allocates |= callee.allocates;
-                        all.resizes |= callee.resizes;
+                        all.add(callee);
                     }
                 });
                 changed |= effects.insert(*id, all) != Some(all);
