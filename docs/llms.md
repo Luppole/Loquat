@@ -132,7 +132,9 @@ that calls the fast one. Two more rules:
 - An empty list needs a type unless the function pushes to it: `let xs: [float] = []`.
 
 To make it faster still: let the innermost loop go along a row (`a[i][j]` over `j`), and
-keep numbers in lists or structs with types instead of maps.
+keep numbers in lists or structs with types instead of maps. For large matrices use
+`std/matrix`. Indexes that grow evenly, such as `xs[2 * i + k]`, cost no check in an
+innermost `for i in a..b`.
 
 ## Ready made
 
@@ -146,7 +148,10 @@ print(stats.median([5, 1, 3]), numbers.primes(12))   # prints: 3.0 [2, 3, 5, 7, 
 ```
 
 - `linalg`: `zeros identity add subtract scale transpose multiply apply dot norm solve
-  least_squares inverse determinant eigen`
+  least_squares inverse determinant eigen`, on lists of rows
+- `matrix`, for large matrices: `zeros identity from_rows solve inverse determinant`, and on
+  a `matrix.Matrix`: `m[i, j]`, `m[i, j] += x`, `m.rows`, `m.columns`, `a * b` (the product),
+  `a + b`, `a - b`, `.scale .transpose .apply .row .column .to_rows .copy`
 - `stats`: `mean median quantile variance deviation covariance correlation fit_line
   histogram random_normal`
 - `numbers`: `gcd lcm is_prime primes factors divisors power_mod multiply_mod factorial
