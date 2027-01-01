@@ -175,7 +175,7 @@ impl<'a> Formatter<'a> {
         match (left, right) {
             (Tok::Sym("{"), Tok::Sym("}")) => false,
             (Tok::Sym("{"), _) | (_, Tok::Sym("}")) => self.open.last().is_some_and(|b| b.spaced),
-            (_, Tok::Sym("," | ";" | ":" | ")" | "]" | ".")) => false,
+            (_, Tok::Sym("," | ";" | ":" | ")" | "]" | "." | "?")) => false,
             (Tok::Sym("(" | "[" | "."), _) => false,
             (Tok::Sym("," | ";" | ":"), _) => true,
             (Tok::Sym(".." | "..="), _) => false,
@@ -227,7 +227,7 @@ fn is_operator(tok: &Tok) -> bool {
     match tok {
         Tok::Sym(sym) => !matches!(
             *sym,
-            "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" | ":" | "." | ".." | "..="
+            "(" | ")" | "[" | "]" | "{" | "}" | "," | ";" | ":" | "." | ".." | "..=" | "?"
         ),
         Tok::Keyword(keyword) => {
             matches!(
@@ -261,6 +261,11 @@ mod tests {
             ("print(\"{ a+b }\")", "print(\"{ a+b }\")"),
             ("x+=1;y=(1+2)*3", "x += 1; y = (1 + 2) * 3"),
             ("if (a) { b }", "if (a) { b }"),
+            (
+                "fn f(a:int,b : [float] ?=nil)->[ int ]{}",
+                "fn f(a: int, b: [float]? = nil) -> [int] {}",
+            ),
+            ("var x:float=-1", "var x: float = -1"),
             (
                 "struct V(x){fn -(self,o)=>V(self . x-o.x)}",
                 "struct V(x) {fn -(self, o) => V(self.x - o.x)}",

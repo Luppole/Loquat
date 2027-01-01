@@ -48,6 +48,14 @@ struct FunctionContext {
     has_yield: bool,
 }
 
+/// A function up to its body.
+struct Signature {
+    name: Option<Ident>,
+    params: Vec<Param>,
+    returns: Option<TypeExpr>,
+    start: Span,
+}
+
 struct Parser<'a> {
     source: &'a Rc<Source>,
     tokens: Vec<Token>,
@@ -282,6 +290,7 @@ impl Parser<'_> {
     fn let_statement(&mut self, mutable: bool) -> Parse<StmtKind> {
         self.advance();
         let pattern = self.pattern()?;
+        let ty = self.annotation()?;
         if !self.at("=") {
             let error = self.unexpected("`=`");
             return Err(error.with_hint("every variable needs a value, which can be `nil`"));
@@ -291,8 +300,70 @@ impl Parser<'_> {
         Ok(StmtKind::Let {
             pattern,
             mutable,
+            ty,
             value,
         })
+    }
+
+    // --- Types ---
+
+    /// Parses `: int`, if there is a colon.
+    fn annotation(&mut self) -> Parse<Option<TypeExpr>> {
+        match self.eat(":") {
+            true => self.type_expr().map(Some),
+            false => Ok(None),
+        }
+    }
+
+    fn type_expr(&mut self) -> Parse<TypeExpr> {
+        let start = self.span();
+        let kind = if self.eat("[") {
+            let item = self.nested(true, |p| {
+                let item = p.type_expr()?;
+                p.expect("]")?;
+                Ok(item)
+            })?;
+            TypeExprKind::List(Box::new(item))
+        } else if self.at_keyword(Keyword::Nil) {
+            let span = self.advance().span;
+            let name = "nil".into();
+            TypeExprKind::Name(TypePath {
+                module: None,
+                name: Ident { name, span },
+            })
+        } else if self.at("{") {
+            let error = self.error(start, "expected a type, found `{`");
+            return Err(error.with_hint("the type of every map is `map`"));
+        } else {
+            let first = self.ident("a type")?;
+            let path = if self.eat(".") {
+                TypePath {
+                    module: Some(first),
+                    name: self.ident("a type")?,
+                }
+            } else {
+                TypePath {
+                    module: None,
+                    name: first,
+                }
+            };
+            if self.at("[") || self.at("<") {
+                let error = self.unexpected("the end of the type");
+                return Err(error.with_hint("write a list of floats as `[float]`"));
+            }
+            TypeExprKind::Name(path)
+        };
+        let mut ty = TypeExpr {
+            kind,
+            span: start.to(self.previous_span()),
+        };
+        if self.eat("?") {
+            ty = TypeExpr {
+                kind: TypeExprKind::Optional(Box::new(ty)),
+                span: start.to(self.previous_span()),
+            };
+        }
+        Ok(ty)
     }
 
     fn import_statement(&mut self) -> Parse<StmtKind> {
@@ -341,7 +412,7 @@ impl Parser<'_> {
             _ => return Err(self.unexpected("the name of the test, in quotes")),
         };
         self.advance();
-        let body = self.fn_body(None, Vec::new(), start, |p| p.block())?;
+        let body = self.test_body(start)?;
         if body.is_generator {
             return Err(self.error(start, "a test cannot use `yield`"));
         }
@@ -422,13 +493,17 @@ impl Parser<'_> {
         Err(error.with_hint(format!("rename it to `{fixed}`")))
     }
 
-    fn fields(&mut self) -> Parse<Vec<Ident>> {
+    fn fields(&mut self) -> Parse<Vec<FieldDecl>> {
         self.expect("(")?;
-        let (fields, _) = self.list(")", |p| p.ident("a field name"))?;
+        let (fields, _) = self.list(")", |p| {
+            let ident = p.ident("a field name")?;
+            let ty = p.annotation()?;
+            Ok(FieldDecl { ident, ty })
+        })?;
         for (i, field) in fields.iter().enumerate() {
-            if fields[..i].iter().any(|f| f.name == field.name) {
-                let message = format!("the field `{}` is declared twice", field.name);
-                return Err(self.error(field.span, message));
+            if fields[..i].iter().any(|f| f.ident.name == field.ident.name) {
+                let message = format!("the field `{}` is declared twice", field.ident.name);
+                return Err(self.error(field.ident.span, message));
             }
         }
         Ok(fields)
@@ -481,10 +556,12 @@ impl Parser<'_> {
             } else {
                 (p.ident("a parameter name")?, None)
             };
+            let ty = p.annotation()?;
             let default = if p.eat("=") { Some(p.expr()?) } else { None };
             Ok(Param {
                 ident,
                 pattern,
+                ty,
                 default,
             })
         })?;
@@ -499,13 +576,27 @@ impl Parser<'_> {
                 return Err(self.error(params[i - 1].ident.span, message));
             }
         }
+        let returns = match self.eat("->") {
+            true => Some(self.type_expr()?),
+            false => None,
+        };
         let context = self.functions.pop().unwrap_or_default();
-        self.fn_body_with(context, name, params, start, |p| {
+        let signature = Signature {
+            name,
+            params,
+            returns,
+            start,
+        };
+        self.fn_body_with(context, signature, |p| {
             if p.at("{") {
                 return p.block();
             }
             if !p.at("=>") {
-                return Err(p.unexpected("`{` or `=>`"));
+                let error = p.unexpected("`{` or `=>`");
+                return Err(match p.at(":") {
+                    true => error.with_hint("the type of the result comes after `->`"),
+                    false => error,
+                });
             }
             p.advance();
             let body = p.nested(p.ignore_newlines, |p| p.statement_expr())?;
@@ -518,22 +609,20 @@ impl Parser<'_> {
         })
     }
 
-    fn fn_body(
-        &mut self,
-        name: Option<Ident>,
-        params: Vec<Param>,
-        start: Span,
-        body: impl FnOnce(&mut Self) -> Parse<Block>,
-    ) -> Parse<FnDecl> {
-        self.fn_body_with(FunctionContext::default(), name, params, start, body)
+    fn test_body(&mut self, start: Span) -> Parse<FnDecl> {
+        let signature = Signature {
+            name: None,
+            params: Vec::new(),
+            returns: None,
+            start,
+        };
+        self.fn_body_with(FunctionContext::default(), signature, |p| p.block())
     }
 
     fn fn_body_with(
         &mut self,
         context: FunctionContext,
-        name: Option<Ident>,
-        params: Vec<Param>,
-        start: Span,
+        signature: Signature,
         body: impl FnOnce(&mut Self) -> Parse<Block>,
     ) -> Parse<FnDecl> {
         self.functions.push(context);
@@ -545,12 +634,13 @@ impl Parser<'_> {
             .inner_names
             .extend(context.inner_names.iter().cloned());
         Ok(FnDecl {
-            name,
-            params,
+            name: signature.name,
+            params: signature.params,
+            returns: signature.returns,
             body,
             is_generator: context.has_yield,
             inner_names: context.inner_names,
-            span: start.to(self.previous_span()),
+            span: signature.start.to(self.previous_span()),
         })
     }
 

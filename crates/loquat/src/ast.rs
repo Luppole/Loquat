@@ -37,6 +37,7 @@ pub enum StmtKind {
     Let {
         pattern: Pattern,
         mutable: bool,
+        ty: Option<TypeExpr>,
         value: Expr,
     },
     Fn(FnDecl),
@@ -61,6 +62,8 @@ pub enum StmtKind {
 pub struct FnDecl {
     pub name: Option<Ident>,
     pub params: Vec<Param>,
+    /// The type after `->`.
+    pub returns: Option<TypeExpr>,
     pub body: Block,
     pub is_generator: bool,
     /// Names mentioned by functions nested in this one. A `var` whose name is
@@ -76,6 +79,7 @@ pub struct Param {
     pub ident: Ident,
     /// `fn([x, y]) => ...` takes its argument apart.
     pub pattern: Option<Pattern>,
+    pub ty: Option<TypeExpr>,
     pub default: Option<Expr>,
 }
 
@@ -91,7 +95,29 @@ pub struct TypeDecl {
 #[derive(Debug)]
 pub struct VariantDecl {
     pub name: Ident,
-    pub fields: Vec<Ident>,
+    pub fields: Vec<FieldDecl>,
+}
+
+#[derive(Debug)]
+pub struct FieldDecl {
+    pub ident: Ident,
+    pub ty: Option<TypeExpr>,
+}
+
+/// A type that a program writes down, as in `n: int`.
+#[derive(Clone, Debug)]
+pub struct TypeExpr {
+    pub kind: TypeExprKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeExprKind {
+    Name(TypePath),
+    /// `[float]`
+    List(Box<TypeExpr>),
+    /// `string?`, which also allows `nil`.
+    Optional(Box<TypeExpr>),
 }
 
 #[derive(Debug)]
@@ -234,7 +260,7 @@ pub enum PatternKind {
 }
 
 /// A type, which may be in another module: `Circle` or `shapes.Circle`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TypePath {
     pub module: Option<Ident>,
     pub name: Ident,

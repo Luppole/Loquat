@@ -520,14 +520,20 @@ impl Compiler<'_> {
         for variant in &decl.variants {
             for (i, field) in variant.fields.iter().enumerate() {
                 let hint = u8::try_from(i).unwrap_or(0);
-                self.globals.field_hints.insert(field.name.clone(), hint);
+                self.globals
+                    .field_hints
+                    .insert(field.ident.name.clone(), hint);
             }
             let type_global = self.globals.new_slot();
             add(
                 &variant.name,
                 TypeInfo {
                     name: variant.name.name.clone(),
-                    fields: variant.fields.iter().map(|f| f.name.clone()).collect(),
+                    fields: variant
+                        .fields
+                        .iter()
+                        .map(|f| f.ident.name.clone())
+                        .collect(),
                     type_global,
                     siblings: decl.is_enum.then(|| variant_names.clone()),
                     is_enum: false,
@@ -570,7 +576,8 @@ impl Compiler<'_> {
         for variant in &decl.variants {
             let (value_global, info) = self.own_global(&variant.name.name);
             let Some(info) = info else { continue };
-            let fields = variant.fields.iter().map(|f| self.symbols.intern(&f.name));
+            let fields = variant.fields.iter();
+            let fields = fields.map(|f| self.symbols.intern(&f.ident.name));
             variants.push(VariantTemplate {
                 name: variant.name.name.clone(),
                 fields: fields.collect(),
@@ -584,7 +591,7 @@ impl Compiler<'_> {
         let mut methods = Vec::new();
         for method in &decl.methods {
             let Some(ident) = &method.name else { continue };
-            let is_field = |v: &VariantDecl| v.fields.iter().any(|f| f.name == ident.name);
+            let is_field = |v: &VariantDecl| v.fields.iter().any(|f| f.ident.name == ident.name);
             if decl.variants.iter().any(is_field) {
                 let message = format!("`{}` is already the name of a field", ident.name);
                 return Err(self.error(ident.span, message));
@@ -657,6 +664,7 @@ impl Compiler<'_> {
                 pattern,
                 mutable,
                 value,
+                ..
             } => self.let_statement(pattern, *mutable, value),
             StmtKind::Fn(_) if self.at_top_level() => Ok(()),
             StmtKind::Fn(decl) => {
