@@ -218,6 +218,32 @@ print(linalg.solve(a, [3, 5]))   # prints: [0.8, 1.4]
 print(linalg.multiply(a, a), linalg.determinant(a))   # prints: [[5.0, 5.0], [5.0, 10.0]] 5.0
 ```
 
+`import "std/matrix"` has a type for large matrices. It keeps all numbers in one list,
+which makes it the faster choice from about 100 rows on:
+
+| Function | Result |
+| --- | --- |
+| `zeros(rows, columns)` `identity(n)` `from_rows(rows)` | new matrices |
+| `m[i, j]` `m[i, j] = x` `m.rows` `m.columns` | one number, and the size |
+| `a + b` `a - b` `a * b` `m.scale(x)` `m.transpose()` | `*` is the product of matrices |
+| `m.apply(v)` | the product with a vector |
+| `m.row(i)` `m.column(j)` `m.to_rows()` `m.copy()` | new lists, or a new matrix |
+| `solve(a, b)` `inverse(a)` `determinant(a)` | as in `std/linalg` |
+
+```loq
+import "std/matrix"
+let a = matrix.from_rows([[2, 1], [1, 3]])
+a[0, 1] += 1
+print(a[0, 1], (a * a).to_rows())   # prints: 2.0 [[6.0, 10.0], [5.0, 11.0]]
+
+fast fn trace(m: matrix.Matrix) -> float {
+    var total = 0.0
+    for i in 0..m.rows { total += m[i, i] }
+    total
+}
+print(trace(a), matrix.solve(a, [4, 3]))   # prints: 5.0 [1.5, 0.5]
+```
+
 `import "std/stats"`:
 
 | Function | Result |

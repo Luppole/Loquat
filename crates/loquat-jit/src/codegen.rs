@@ -766,6 +766,9 @@ impl<'a> Generator<'a, '_> {
                 if let Some(power) = self.simple_power(*op, left, right, span) {
                     return Val::Scalar(power);
                 }
+                if let Some(result) = self.proven_result(expr) {
+                    return Val::Scalar(result);
+                }
                 let (a, b) = (self.scalar(left), self.scalar(right));
                 if self.is_proven(expr) {
                     return Val::Scalar(match op {
@@ -790,10 +793,7 @@ impl<'a> Generator<'a, '_> {
             }
             ExprKind::Index(list, index) => {
                 let place = match self.hoisted_items(list, index) {
-                    Some(items) if self.is_proven(expr) => {
-                        let index = self.scalar(index);
-                        self.item_place(items.0, index, expr.ty)
-                    }
+                    Some(_) if self.is_proven(expr) => self.proven_place(expr, index, expr.ty),
                     Some(items) => {
                         self.fail_if_missing(list, items, &[index]);
                         let index = self.scalar(index);
@@ -853,8 +853,7 @@ impl<'a> Generator<'a, '_> {
                 op,
                 value,
             } => {
-                let is_proven = self.is_proven(expr);
-                self.set_index(list, index, *op, value, is_proven, span);
+                self.set_index(expr, list, index, *op, value);
                 Val::Nil
             }
             ExprKind::SetField {
@@ -998,9 +997,16 @@ impl<'a> Generator<'a, '_> {
             .map(|ty| self.b.append_block_param(done, ty))
             .collect();
         self.condition(condition, yes, no);
+        let is_guard = then.ty == NEVER && ranges::is_guard(then, self.copies.current != 0);
         for (block, body) in [(yes, Some(then)), (no, otherwise)] {
             self.b.switch_to_block(block);
+            let was_cold = self.is_cold;
+            if is_guard && block == yes {
+                self.b.set_cold_block(block);
+                self.is_cold = true;
+            }
             let value = body.map_or(Val::Nil, |body| self.expr(body));
+            self.is_cold = was_cold;
             let values = self.flatten_as(value, expr.ty);
             self.jump(done, &values);
         }
@@ -1567,6 +1573,9 @@ impl<'a> Generator<'a, '_> {
     /// Small functions are copied into their callers, which saves the call.
     fn inlinable(&mut self, id: FuncId) -> Option<&'a Function> {
         const MAX_TOTAL: usize = 600;
+        if self.is_cold {
+            return None;
+        }
         let function = self.small(id, self.callers.len())?;
         let chain = self.callers.iter().map(|caller| caller.0);
         if chain.chain([self.frame.id]).filter(|&f| f == id).count() > 2 {
@@ -1805,23 +1814,23 @@ impl<'a> Generator<'a, '_> {
     }
 
     /// Where the item at a valid index is.
+    fn item_offset(&mut self, index: Value, ty: TypeId) -> Value {
+        match self.layout(ty) {
+            Layout::Bool => index,
+            Layout::Int | Layout::Float => self.b.ins().ishl_imm_s(index, 3),
+            _ => self.b.ins().ishl_imm_s(index, 4),
+        }
+    }
+
     fn item_place(&mut self, data: Value, index: Value, ty: TypeId) -> Value {
-        let shift = match self.layout(ty) {
-            Layout::Bool => 0,
-            Layout::Int | Layout::Float => 3,
-            _ => 4,
-        };
-        let offset = match shift {
-            0 => index,
-            _ => self.b.ins().ishl_imm_s(index, shift),
-        };
+        let offset = self.item_offset(index, ty);
         let place = self.b.ins().iadd(data, offset);
-        match shift {
-            4 => self
-                .b
-                .ins()
-                .iadd_imm_s(place, i64::from(self.jit.offsets.payload)),
-            _ => place,
+        match self.layout(ty) {
+            Layout::Bool | Layout::Int | Layout::Float => place,
+            _ => {
+                let payload = i64::from(self.jit.offsets.payload);
+                self.b.ins().iadd_imm_s(place, payload)
+            }
         }
     }
 
@@ -1870,45 +1879,41 @@ impl<'a> Generator<'a, '_> {
 
     fn set_index(
         &mut self,
+        expr: &'a Expr,
         list: &'a Expr,
         index: &'a Expr,
         op: Option<BinOp>,
         value: &'a Expr,
-        is_proven: bool,
-        span: Span,
     ) {
+        let span = expr.span;
         let item = match self.layout(list.ty) {
             Layout::List(item) => item,
             _ => return,
         };
         if let Some(items) = self.hoisted_items(list, index) {
-            if !is_proven {
-                self.fail_if_missing(list, items, &[index, value]);
-            }
             // The list cannot move during this loop, so its item can't either.
-            let index = self.scalar(index);
-            let new = match op {
-                None => {
+            let place = if self.is_proven(expr) {
+                self.proven_place(expr, index, item)
+            } else {
+                self.fail_if_missing(list, items, &[index, value]);
+                let index = self.scalar(index);
+                if op.is_none() {
                     let value = self.expr(value);
-                    let place = match is_proven {
-                        true => self.item_place(items.0, index, item),
-                        false => self.hoisted_place(list, items, index, item, span),
-                    };
+                    let place = self.hoisted_place(list, items, index, item, span);
                     return self.write(place, value);
                 }
-                Some(op) => {
-                    let place = match is_proven {
-                        true => self.item_place(items.0, index, item),
-                        false => self.hoisted_place(list, items, index, item, span),
-                    };
-                    let Val::Scalar(old) = self.read(place, item) else {
-                        unreachable!("only numbers have operators here");
-                    };
-                    let change = self.scalar(value);
-                    (place, self.binary(op, item, old, change, None, span))
-                }
+                self.hoisted_place(list, items, index, item, span)
             };
-            return self.store(new.1, new.0, 0);
+            let Some(op) = op else {
+                let value = self.expr(value);
+                return self.write(place, value);
+            };
+            let Val::Scalar(old) = self.read(place, item) else {
+                unreachable!("only numbers have operators here");
+            };
+            let change = self.scalar(value);
+            let new = self.binary(op, item, old, change, None, span);
+            return self.store(new, place, 0);
         }
         let list = self.reference(list);
         let index = self.scalar(index);

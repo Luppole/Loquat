@@ -150,7 +150,8 @@ the same program in C, and are 17 to 48 times as fast as Python:
 | mandelbrot, float math | 0.12 s | 0.10 s | 2.4 s |
 | nbody, structs in a list | 0.06 s | 0.04 s | 2.7 s |
 | fib, recursive calls | 0.03 s | 0.02 s | 0.8 s |
-| matmul, rows and columns | 0.05 s | 0.01 s | 0.9 s |
+| matmul, lists of rows | 0.04 s | 0.01 s | 0.9 s |
+| matrix, the same with `std/matrix` | 0.02 s | 0.01 s | 1.6 s |
 
 Code without types runs in the interpreter, which is about as fast as Python's:
 

@@ -1,0 +1,27 @@
+# The same as matmul, with matrices that keep their numbers in one list.
+import "std/matrix"
+
+fast fn make(n: int, scale: float) -> matrix.Matrix {
+    let m = matrix.zeros(n, n)
+    for i in 0..n {
+        for j in 0..n { m[i, j] = scale * (i - j) * (i + j) }
+    }
+    m
+}
+
+fast fn multiply(a: matrix.Matrix, b: matrix.Matrix) -> matrix.Matrix {
+    let n = a.rows
+    let out = matrix.zeros(n, n)
+    for i in 0..n {
+        for j in 0..n {
+            var total = 0.0
+            for k in 0..n { total += a[i, k] * b[k, j] }
+            out[i, j] = total
+        }
+    }
+    out
+}
+
+let n = 300
+let c = multiply(make(n, 1.0 / n), make(n, 2.0 / n))
+print(c[n // 2, n // 2])
