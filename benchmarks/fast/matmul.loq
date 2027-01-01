@@ -1,0 +1,23 @@
+# Lists of lists of floats.
+fast fn make(n: int, scale: float) -> [[float]] {
+    [[scale * (i - j) * (i + j) for j in 0..n] for i in 0..n]
+}
+
+fast fn multiply(a: [[float]], b: [[float]]) -> [[float]] {
+    let n = len(a)
+    var out = []
+    for i in 0..n {
+        let row = [0.0] * n
+        for j in 0..n {
+            var total = 0.0
+            for k in 0..n { total += a[i][k] * b[k][j] }
+            row[j] = total
+        }
+        out.push(row)
+    }
+    out
+}
+
+let n = 300
+let c = multiply(make(n, 1.0 / n), make(n, 2.0 / n))
+print(c[n // 2][n // 2])

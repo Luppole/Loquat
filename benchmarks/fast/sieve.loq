@@ -1,0 +1,14 @@
+# Reading and writing one long list.
+fast fn sieve(n: int) -> int {
+    let prime = [true] * (n + 1)
+    var count = 0
+    for i in 2..=n {
+        if prime[i] {
+            count += 1
+            for j in (i * i..=n).step(i) { prime[j] = false }
+        }
+    }
+    count
+}
+
+print(sieve(20_000_000))
