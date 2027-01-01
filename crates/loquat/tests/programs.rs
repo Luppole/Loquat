@@ -59,3 +59,8 @@ fn library_reference_is_complete() {
 fn standard_modules() {
     common::check_standard_modules(interpret);
 }
+
+#[test]
+fn guide_for_language_models() {
+    check_document("docs/llms.md", interpret);
+}

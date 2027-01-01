@@ -28,6 +28,7 @@ Usage: loquat [command]
                        only report the files that would change
   disasm <file>        show the bytecode
   eval <code>          run code from the command line
+  guide                print the language on one page, made for language models
   help                 show this text
   version              show the version
 
@@ -47,6 +48,10 @@ fn start() -> ExitCode {
         }
         ["help" | "-h" | "--help"] => {
             println!("{USAGE}");
+            Ok(())
+        }
+        ["guide"] => {
+            print!("{}", include_str!("../../../docs/llms.md"));
             Ok(())
         }
         ["version" | "-V" | "--version"] => {

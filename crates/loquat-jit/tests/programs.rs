@@ -51,3 +51,8 @@ fn library_reference() {
 fn standard_modules() {
     with_stack(|| common::check_standard_modules(compile));
 }
+
+#[test]
+fn guide_for_language_models() {
+    with_stack(|| check_document("docs/llms.md", compile));
+}
