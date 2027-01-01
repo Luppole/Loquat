@@ -123,11 +123,12 @@ document.addEventListener("selectionchange", () => {
 // --- Running ---
 
 let worker;
-/** What the worker is doing: "run", "disassemble" or nothing. */
+/** What the worker is doing: "run", "disassemble", "format" or nothing. */
 let job = null;
 let writer = new AnsiWriter();
 let printed = 0;
 let disassembly = "";
+let formatted = "";
 
 function startWorker() {
   worker?.terminate();
@@ -166,6 +167,51 @@ function stop() {
   status.textContent = "Stopped";
 }
 
+function format() {
+  if (job === "run") stop();
+  else if (job) startWorker();
+  formatted = "";
+  send("format");
+}
+
+function receiveFormatted(message) {
+  if (message.type === "output") formatted += message.text;
+  if (message.type === "error" || message.type === "broken") {
+    output.replaceChildren();
+    showTab("output");
+    showError(message);
+    status.textContent = "Not formatted";
+  }
+  if (message.type === "broken") startWorker();
+  if (message.type !== "done") return;
+  job = null;
+  if (message.ok) {
+    replaceCode(formatted);
+    status.textContent = "Formatted";
+  }
+  scheduleBytecode();
+}
+
+/** Replaces all code in a way that undo can reverse, and keeps the cursor on its line. */
+function replaceCode(code) {
+  if (code === editor.value) return;
+  const line = lineAt(editor.selectionStart);
+  editor.focus();
+  editor.select();
+  insert(code);
+  const at = code.split("\n").slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+  editor.setSelectionRange(at, at);
+}
+
+/** Shows an error, and marks its line if it is in this program. */
+function showError(message) {
+  addError(message.text);
+  if (message.type !== "error" || !message.text.includes("playground.loq")) return;
+  const bytes = new TextEncoder().encode(editor.value).slice(0, message.start);
+  errorLine = new TextDecoder().decode(bytes).split("\n").length;
+  render();
+}
+
 function addError(text) {
   const box = document.createElement("div");
   box.className = "failure";
@@ -178,6 +224,10 @@ function receive(message) {
     receiveBytecode(message);
     return;
   }
+  if (job === "format") {
+    receiveFormatted(message);
+    return;
+  }
   switch (message.type) {
     case "output":
       printed += message.text.length;
@@ -187,14 +237,9 @@ function receive(message) {
         addError("Stopped, because the program prints too much to show here.");
       }
       break;
-    case "error": {
-      addError(message.text);
-      if (!message.text.includes("playground.loq")) break;
-      const bytes = new TextEncoder().encode(editor.value).slice(0, message.start);
-      errorLine = new TextDecoder().decode(bytes).split("\n").length;
-      render();
+    case "error":
+      showError(message);
       break;
-    }
     case "broken":
       addError(message.text);
       setRunning(false);
@@ -385,6 +430,7 @@ function storedCode() {
 async function start() {
   startWorker();
   runButton.addEventListener("click", () => (job === "run" ? stop() : run()));
+  $("format").addEventListener("click", format);
   $("share").addEventListener("click", share);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
