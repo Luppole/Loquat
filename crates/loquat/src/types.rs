@@ -196,6 +196,7 @@ impl Context {
         if let Obj::List(list) = self.heap.get_mut(id) {
             list.fix_type(item, converted);
         }
+        self.heap.set_address(id);
         Ok(value)
     }
 

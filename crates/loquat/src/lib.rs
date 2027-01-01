@@ -34,11 +34,12 @@ pub mod ir;
 pub mod lexer;
 mod list;
 mod lower;
+pub mod machine;
 pub mod map;
 pub mod natives;
 pub mod parser;
 pub mod symbol;
-mod types;
+pub mod types;
 pub mod value;
 pub mod vm;
 

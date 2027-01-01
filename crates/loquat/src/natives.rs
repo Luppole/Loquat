@@ -40,6 +40,9 @@ impl Native {
     }
 }
 
+/// The longest string or list that `*` may create.
+pub const MAX_REPEAT: usize = 1 << 28;
+
 const ANY: usize = usize::MAX;
 
 const fn function(
@@ -309,6 +312,24 @@ fn strings(cx: &mut Context, items: Vec<String>) -> Value {
     cx.heap.alloc_list(items)
 }
 
+/// The positions that a slice covers. Indexes outside of the list are fine.
+pub fn slice_bounds(start: i64, end: i64, len: usize) -> std::ops::Range<usize> {
+    let clamp = |i: i64| {
+        let i = if i < 0 { i + len as i64 } else { i };
+        i.clamp(0, len as i64) as usize
+    };
+    let start = clamp(start);
+    start..clamp(end).max(start)
+}
+
+pub fn repeat_list(items: &List, times: i64) -> Result<List, String> {
+    let times = times.max(0) as usize;
+    match items.len().checked_mul(times) {
+        Some(len) if len <= MAX_REPEAT => Ok(items.repeat(times)),
+        _ => Err("this list is too long".into()),
+    }
+}
+
 /// Turns an index, which may count from the end, into a position.
 pub fn position(index: i64, len: usize) -> Option<usize> {
     let index = if index < 0 { index + len as i64 } else { index };
@@ -507,7 +528,7 @@ fn extreme(cx: &mut Context, args: Args, wanted: Ordering) -> NativeResult {
     extreme_of(cx, args.iter().copied(), wanted)
 }
 
-fn extreme_of(
+pub fn extreme_of(
     cx: &Context,
     mut items: impl Iterator<Item = Value>,
     wanted: Ordering,
@@ -530,6 +551,10 @@ fn random(cx: &mut Context, _: Args) -> NativeResult {
 
 fn random_int(cx: &mut Context, args: Args) -> NativeResult {
     let (low, high) = (integer(cx, args[0])?, integer(cx, args[1])?);
+    random_between(cx, low, high).map(Value::Int)
+}
+
+pub fn random_between(cx: &mut Context, low: i64, high: i64) -> Result<i64, String> {
     if low > high {
         return Err(format!("there is no integer from {low} to {high}"));
     }
@@ -539,7 +564,7 @@ fn random_int(cx: &mut Context, args: Args) -> NativeResult {
         Some(count) => ((u128::from(bits) * u128::from(count)) >> 64) as u64,
         None => bits,
     };
-    Ok(Value::Int(low.wrapping_add(offset as i64)))
+    Ok(low.wrapping_add(offset as i64))
 }
 
 fn seed(cx: &mut Context, args: Args) -> NativeResult {
@@ -636,6 +661,10 @@ fn sort_by_keys(cx: &mut Context, args: Args) -> NativeResult {
     let (Some(items), Some(keys)) = (cx.heap.as_list(args[0]), cx.heap.as_list(args[1])) else {
         return Err("expected two lists".into());
     };
+    if args[0].same_object(args[1]) && items.holds_numbers() {
+        let sorted = items.sorted()?;
+        return Ok(cx.heap.alloc(Obj::List(sorted)));
+    }
     let pairs = keys.iter().zip(items.iter()).collect();
     let sorted = merge_sort(cx, pairs)?;
     let items = sorted.into_iter().map(|(_, item)| item).collect();
