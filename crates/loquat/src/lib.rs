@@ -4,8 +4,10 @@
 
 pub mod ast;
 pub mod bytecode;
+pub mod compiler;
 pub mod context;
 pub mod diagnostic;
+pub mod globals;
 pub mod heap;
 mod host;
 pub mod lexer;
