@@ -73,3 +73,98 @@ print(cuont)   # error: did you mean `count`?
 Variables live until the end of their block, and an inner block can reuse a name.
 
 `let` fixes the variable and not the value, so a list in a `let` can still grow.
+
+## Strings
+
+Braces in a string hold code. Escape them with `\{` and `\}`.
+
+```loq
+let fruit = "loquat"
+print("{fruit.upper()} has {len(fruit)} letters")   # prints: LOQUAT has 6 letters
+print("\{not code\}", "tab\tquote\"", "\u{1F34A}")   # prints: {not code} tab	quote" 🍊
+```
+
+Indexes and lengths count characters, and negative indexes count from the end.
+
+```loq
+let word = "héllo"
+print(word[1], word[-1], word[1..3], len(word))   # prints: é o él 5
+print("ell" in "hello", "ab" * 3)   # prints: true ababab
+```
+
+## Blocks and conditions
+
+Blocks, `if`, `match` and `try` are expressions. The value of a block is its
+last expression.
+
+```loq
+let n = 7
+let size = if n > 5 { "big" } else if n > 2 { "medium" } else { "small" }
+let area = {
+    let side = 4
+    side * side
+}
+print(size, area)   # prints: big 16
+```
+
+`and`, `or` and `not` combine conditions. `and` and `or` give one of their two
+sides, which is handy for defaults: `name or "nobody"`.
+
+Statements end at the end of a line. To continue one on the next line, end the
+line with an operator or leave a bracket open. A line can also start with `|>`,
+`and` or `or`.
+
+## Loops and ranges
+
+```loq
+for i in 0..3 { write(i, "") }
+for i in 1..=3 { write(i, "") }
+print()   # prints: 0 1 2 1 2 3
+
+var n = 1
+while true {
+    n *= 2
+    if n < 50 { continue }
+    break
+}
+print(n)   # prints: 64
+```
+
+A `for` loop goes over lists, strings, maps, ranges and generators. With two
+variables, it also gives the index, or the key of a map.
+
+```loq
+for i, letter in "ab" { write(i, letter, "") }
+for key, value in {x: 1, y: 2} { write(key, value, "") }
+print()   # prints: 0 a 1 b x 1 y 2
+```
+
+## Lists and maps
+
+```loq
+let xs = [1, 2, 3]
+xs.push(4)
+xs[0] = 10
+print(xs, xs[-1], xs[1..3], len(xs))   # prints: [10, 2, 3, 4] 4 [2, 3] 4
+```
+
+Maps keep the order in which keys were added. A plain word before the colon is
+a string key. Any value can be a key, including lists and structs.
+
+```loq
+let prices = {apple: 3, "dried fig": 5}
+prices.pear = 2
+prices["plum"] = 4
+print(prices.apple, prices["dried fig"])   # prints: 3 5
+print("kiwi" in prices, prices.get("kiwi", 0))   # prints: false 0
+
+let board = {}
+board[[1, 2]] = "rook"
+print(board[[1, 2]])   # prints: rook
+```
+
+Reading a key that is not there is an error. Use `get` when it may be missing.
+
+Two lists, maps or structs are equal when their contents are.
+
+The [library reference](library.md) lists everything that works on them.
