@@ -81,7 +81,7 @@ pub static NATIVES: &[Native] = &[
     function("read_file", 1, 1, read_file),
     function("write_file", 2, 2, write_file),
     function("args", 0, 0, args_list),
-    function("clock", 0, 0, |cx, _| Ok(Value::Float(cx.host.now()))),
+    function("clock", 0, 0, |cx, _| Ok(Value::float(cx.host.now()))),
     // Conversion
     function("str", 1, 1, to_str),
     function("repr", 1, 1, repr),
@@ -138,7 +138,7 @@ pub static NATIVES: &[Native] = &[
         Ok(cx.heap.alloc_list(items))
     }),
     method(Kind::List, "contains", 1, 1, |cx, a| {
-        contains(cx, a[0], a[1]).map(Value::Bool)
+        contains(cx, a[0], a[1]).map(Value::bool)
     }),
     method(Kind::List, "index_of", 1, 1, |cx, a| {
         let at = list(cx, a[0]).iter().position(|&v| cx.equals(v, a[1]));
@@ -182,13 +182,13 @@ pub static NATIVES: &[Native] = &[
         Ok(cx.heap.alloc_str(result))
     }),
     method(Kind::Str, "contains", 1, 1, |cx, a| {
-        contains(cx, a[0], a[1]).map(Value::Bool)
+        contains(cx, a[0], a[1]).map(Value::bool)
     }),
     method(Kind::Str, "starts_with", 1, 1, |cx, a| {
-        Ok(Value::Bool(text(cx, a[0])?.starts_with(text(cx, a[1])?)))
+        Ok(Value::bool(text(cx, a[0])?.starts_with(text(cx, a[1])?)))
     }),
     method(Kind::Str, "ends_with", 1, 1, |cx, a| {
-        Ok(Value::Bool(text(cx, a[0])?.ends_with(text(cx, a[1])?)))
+        Ok(Value::bool(text(cx, a[0])?.ends_with(text(cx, a[1])?)))
     }),
     method(Kind::Str, "index_of", 1, 1, |cx, a| {
         let whole = text(cx, a[0])?;
@@ -207,7 +207,7 @@ pub static NATIVES: &[Native] = &[
         Ok(map(cx, a[0]).get(&key).unwrap_or(default))
     }),
     method(Kind::Map, "has", 1, 1, |cx, a| {
-        contains(cx, a[0], a[1]).map(Value::Bool)
+        contains(cx, a[0], a[1]).map(Value::bool)
     }),
     method(Kind::Map, "remove", 1, 1, |cx, a| {
         let key = cx.key(a[1])?;
@@ -239,7 +239,7 @@ pub static NATIVES: &[Native] = &[
     }),
     // Ranges
     method(Kind::Range, "contains", 1, 1, |cx, a| {
-        contains(cx, a[0], a[1]).map(Value::Bool)
+        contains(cx, a[0], a[1]).map(Value::bool)
     }),
 ];
 
@@ -298,7 +298,7 @@ fn integer(cx: &Context, value: Value) -> Result<i64, String> {
 fn number(cx: &Context, value: Value) -> Result<f64, String> {
     match value {
         Value::Int(n) => Ok(n as f64),
-        Value::Float(n) => Ok(n),
+        Value::Float(n) => Ok(n.get()),
         _ => Err(format!("expected a number, found {}", cx.a(value))),
     }
 }
@@ -389,8 +389,9 @@ fn float_to_int(n: f64) -> NativeResult {
 fn to_int(cx: &mut Context, args: Args) -> NativeResult {
     match args[0] {
         Value::Int(_) => Ok(args[0]),
-        Value::Float(n) => float_to_int(n),
-        Value::Bool(b) => Ok(Value::Int(i64::from(b))),
+        Value::Float(n) => float_to_int(n.get()),
+        Value::True => Ok(Value::Int(1)),
+        Value::False => Ok(Value::Int(0)),
         value => {
             let text = text(cx, value)?;
             match text.trim().parse() {
@@ -403,12 +404,12 @@ fn to_int(cx: &mut Context, args: Args) -> NativeResult {
 
 fn to_float(cx: &mut Context, args: Args) -> NativeResult {
     match args[0] {
-        Value::Int(n) => Ok(Value::Float(n as f64)),
+        Value::Int(n) => Ok(Value::float(n as f64)),
         Value::Float(_) => Ok(args[0]),
         value => {
             let text = text(cx, value)?;
             match text.trim().parse() {
-                Ok(n) => Ok(Value::Float(n)),
+                Ok(n) => Ok(Value::float(n)),
                 Err(_) => Err(format!("{} is not a number", cx.repr(value))),
             }
         }
@@ -460,7 +461,7 @@ fn fixed(cx: &mut Context, args: Args) -> NativeResult {
 // --- Numbers ---
 
 fn math(cx: &mut Context, args: Args, f: fn(f64) -> f64) -> NativeResult {
-    number(cx, args[0]).map(|n| Value::Float(f(n)))
+    number(cx, args[0]).map(|n| Value::float(f(n)))
 }
 
 fn whole(cx: &mut Context, args: Args, f: fn(f64) -> f64) -> NativeResult {
@@ -476,12 +477,12 @@ fn round(cx: &mut Context, args: Args) -> NativeResult {
     };
     let scale = 10f64.powi(integer(cx, digits)?.clamp(-300, 300) as i32);
     let n = number(cx, args[0])?;
-    Ok(Value::Float((n * scale).round() / scale))
+    Ok(Value::float((n * scale).round() / scale))
 }
 
 fn atan2(cx: &mut Context, args: Args) -> NativeResult {
     let (y, x) = (number(cx, args[0])?, number(cx, args[1])?);
-    Ok(Value::Float(y.atan2(x)))
+    Ok(Value::float(y.atan2(x)))
 }
 
 fn abs(cx: &mut Context, args: Args) -> NativeResult {
@@ -490,7 +491,7 @@ fn abs(cx: &mut Context, args: Args) -> NativeResult {
             .checked_abs()
             .map(Value::Int)
             .ok_or_else(|| "integer overflow".into()),
-        value => number(cx, value).map(|n| Value::Float(n.abs())),
+        value => number(cx, value).map(|n| Value::float(n.abs())),
     }
 }
 
@@ -517,7 +518,7 @@ fn extreme(cx: &mut Context, args: Args, wanted: Ordering) -> NativeResult {
 
 fn random(cx: &mut Context, _: Args) -> NativeResult {
     let bits = cx.random_bits() >> 11;
-    Ok(Value::Float(bits as f64 / (1u64 << 53) as f64))
+    Ok(Value::float(bits as f64 / (1u64 << 53) as f64))
 }
 
 fn random_int(cx: &mut Context, args: Args) -> NativeResult {

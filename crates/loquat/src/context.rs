@@ -50,10 +50,13 @@ impl Context {
     fn equals_at(&self, a: Value, b: Value, depth: usize) -> bool {
         match (a, b) {
             (Value::Int(a), Value::Int(b)) => a == b,
-            (Value::Float(a), Value::Float(b)) => a == b,
-            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => a as f64 == b,
-            (Value::Bool(a), Value::Bool(b)) => a == b,
-            (Value::Nil, Value::Nil) => true,
+            (Value::Float(a), Value::Float(b)) => a.get() == b.get(),
+            (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
+                a as f64 == b.get()
+            }
+            (Value::Nil, Value::Nil)
+            | (Value::True, Value::True)
+            | (Value::False, Value::False) => true,
             (Value::Obj(a), Value::Obj(b)) => {
                 a == b
                     || depth < MAX_DEPTH
@@ -93,9 +96,9 @@ impl Context {
     fn compare_at(&self, a: Value, b: Value, depth: usize) -> Result<Ordering, String> {
         let floats = match (a, b) {
             (Value::Int(a), Value::Int(b)) => return Ok(a.cmp(&b)),
-            (Value::Float(a), Value::Float(b)) => Some((a, b)),
-            (Value::Int(a), Value::Float(b)) => Some((a as f64, b)),
-            (Value::Float(a), Value::Int(b)) => Some((a, b as f64)),
+            (Value::Float(a), Value::Float(b)) => Some((a.get(), b.get())),
+            (Value::Int(a), Value::Float(b)) => Some((a as f64, b.get())),
+            (Value::Float(a), Value::Int(b)) => Some((a.get(), b as f64)),
             _ => None,
         };
         if let Some((a, b)) = floats {
@@ -150,11 +153,14 @@ impl Context {
         };
         Ok(match value {
             Value::Undef | Value::Nil => Key::Nil,
-            Value::Bool(b) => Key::Bool(b),
+            Value::True => Key::Bool(true),
+            Value::False => Key::Bool(false),
             Value::Int(n) => Key::Int(n),
             // Equal numbers have to be equal keys, so 1.0 becomes 1.
-            Value::Float(n) if n.fract() == 0.0 && n.abs() < 9e15 => Key::Int(n as i64),
-            Value::Float(n) => Key::Float(n.to_bits()),
+            Value::Float(n) => match n.get() {
+                n if n.fract() == 0.0 && n.abs() < 9e15 => Key::Int(n as i64),
+                n => Key::Float(n.to_bits()),
+            },
             Value::Obj(id) => match self.heap.get(id) {
                 Obj::Str(s) => Key::Str(s.clone()),
                 Obj::List(items) => Key::List(keys(items)?),
@@ -204,11 +210,12 @@ impl Context {
     fn write_repr(&self, out: &mut String, value: Value, depth: usize) {
         match value {
             Value::Undef | Value::Nil => out.push_str("nil"),
-            Value::Bool(b) => out.push_str(if b { "true" } else { "false" }),
+            Value::True => out.push_str("true"),
+            Value::False => out.push_str("false"),
             Value::Int(n) => {
                 let _ = write!(out, "{n}");
             }
-            Value::Float(n) => write_float(out, n),
+            Value::Float(n) => write_float(out, n.get()),
             Value::Obj(_) if depth > MAX_DEPTH => out.push_str("..."),
             Value::Obj(id) => self.write_object(out, self.heap.get(id), depth + 1),
         }

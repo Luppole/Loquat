@@ -77,7 +77,7 @@ impl Heap {
                 (self.slots.len() - 1) as u32
             }
         };
-        Value::Obj(ObjId(id))
+        Value::Obj(ObjId(u64::from(id)))
     }
 
     pub fn alloc_str(&mut self, text: impl Into<Rc<str>>) -> Value {

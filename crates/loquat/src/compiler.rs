@@ -860,7 +860,7 @@ impl Compiler<'_> {
                 self.emit(Op::Bool(*b), span);
             }
             ExprKind::Int(n) => self.int(*n, span),
-            ExprKind::Float(n) => self.constant(Value::Float(*n), span),
+            ExprKind::Float(n) => self.constant(Value::float(*n), span),
             ExprKind::Str(text) => self.string(text, span),
             ExprKind::Interpolation(parts) => {
                 self.values(parts)?;

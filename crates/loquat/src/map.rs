@@ -16,7 +16,7 @@ pub enum Key {
     Str(Rc<str>),
     List(Box<[Key]>),
     /// The type of an instance, and its fields.
-    Instance(u32, Box<[Key]>),
+    Instance(u64, Box<[Key]>),
 }
 
 #[derive(Clone, Debug)]

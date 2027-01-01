@@ -10,24 +10,60 @@ use crate::symbol::{Symbol, SymbolMap};
 
 /// The index of an object on the [`Heap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ObjId(pub u32);
+pub struct ObjId(pub u64);
 
 /// A value that fits in a variable. Copying one never touches the heap.
+///
+/// Every payload is a 64-bit integer, even that of a float. This lets Rust pass
+/// and copy values as two integers in registers. Otherwise it copies all 16
+/// bytes at once, which is slow for values that were just written in two parts.
 #[derive(Clone, Copy, Debug)]
 pub enum Value {
     /// Marks a variable that has no value yet. Programs never see it.
     Undef,
     Nil,
-    Bool(bool),
+    False,
+    True,
     Int(i64),
-    Float(f64),
+    Float(Float),
     Obj(ObjId),
+}
+
+/// A float, stored as its bits.
+#[derive(Clone, Copy)]
+pub struct Float(u64);
+
+impl Float {
+    #[inline]
+    pub fn get(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+}
+
+impl std::fmt::Debug for Float {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
 }
 
 impl Value {
     #[inline]
+    pub fn float(n: f64) -> Value {
+        Value::Float(Float(n.to_bits()))
+    }
+
+    #[inline]
+    pub fn bool(b: bool) -> Value {
+        if b {
+            Value::True
+        } else {
+            Value::False
+        }
+    }
+
+    #[inline]
     pub fn is_truthy(self) -> bool {
-        !matches!(self, Value::Nil | Value::Bool(false))
+        !matches!(self, Value::Nil | Value::False)
     }
 
     #[inline]
@@ -158,7 +194,7 @@ impl Heap {
     pub fn kind(&self, value: Value) -> Kind {
         match value {
             Value::Undef | Value::Nil => Kind::Nil,
-            Value::Bool(_) => Kind::Bool,
+            Value::True | Value::False => Kind::Bool,
             Value::Int(_) => Kind::Int,
             Value::Float(_) => Kind::Float,
             Value::Obj(id) => match self.get(id) {
