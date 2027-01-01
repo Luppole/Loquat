@@ -448,14 +448,22 @@ kbd {
   /* The actions stay within reach while the code scrolls. */
   .actions {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
+    right: 0;
+    bottom: 0;
+    left: 0;
     z-index: 3;
+    padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--page);
+  }
+
+  .actions .primary {
+    flex: 1;
   }
 
   main {
     grid-template-columns: minmax(0, 1fr);
-    padding-bottom: 76px;
+    padding-bottom: calc(61px + env(safe-area-inset-bottom));
   }
 
   .editor {
