@@ -1,0 +1,61 @@
+# Conway's Game of Life on an endless board. Only live cells are stored.
+
+fn parse(picture) {
+    let cells = {}
+    for y, line in picture.lines() {
+        for x, c in line {
+            if c == "#" { cells[[x, y]] = true }
+        }
+    }
+    cells
+}
+
+fn neighbors(cell) {
+    let [x, y] = cell
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            if dx != 0 or dy != 0 { yield [x + dx, y + dy] }
+        }
+    }
+}
+
+# A cell with three neighbors lives, and with two it stays as it was.
+fn step(cells) {
+    let next = {}
+    for cell, count in flat_map(cells, neighbors) |> tally {
+        if count == 3 or count == 2 and cell in cells { next[cell] = true }
+    }
+    next
+}
+
+fn draw(cells, width, height) {
+    for y in 0..height {
+        let row = 0..width |> map(fn(x) => if [x, y] in cells { "██" } else { "· " })
+        print(row.join())
+    }
+    print()
+}
+
+let glider = parse(" #
+  #
+###")
+
+for generation, cells in iterate(glider, step) {
+    if generation % 4 == 0 {
+        print("generation {generation}")
+        draw(cells, 8, 6)
+    }
+    if generation == 12 { break }
+}
+
+test "a blinker turns" {
+    let blinker = parse("###")
+    assert step(blinker) != blinker
+    assert step(step(blinker)) == blinker
+}
+
+test "a glider moves" {
+    let moved = iterate(glider, step) |> take(5) |> last
+    let expected = glider.keys() |> map(fn([x, y]) => [x + 1, y + 1])
+    assert sort(moved.keys()) == sort(expected)
+}
