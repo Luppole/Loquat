@@ -1,0 +1,2 @@
+fast fn f(a: int, b: int) -> int => a % b   # error: division by zero
+print(f(1, 0))

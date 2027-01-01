@@ -1,0 +1,2 @@
+fast fn f(xs: [int], i: int) -> int => xs[i]   # error: out of range
+print(f([1, 2], -3))

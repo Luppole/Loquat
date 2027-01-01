@@ -1,0 +1,2 @@
+fast fn f(x: float) -> int => int(x)   # error: does not fit in an int
+print(f(1e30))
