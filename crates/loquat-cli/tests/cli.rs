@@ -132,7 +132,8 @@ fn repl_keeps_names_and_recovers_from_errors() {
 fn files_can_be_written_and_read() {
     let folder = folder("files", &[]);
     let path = folder.join("note.txt");
-    let path = path.to_str().unwrap();
+    // A backslash starts an escape in a string.
+    let path = path.to_str().unwrap().replace('\\', "/");
     let code = format!("write_file(\"{path}\", \"a\\nb\")\nread_file(\"{path}\").lines()");
     assert_eq!(loquat(&["eval", &code], "").out, "[\"a\", \"b\"]\n");
 }
