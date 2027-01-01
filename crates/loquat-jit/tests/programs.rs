@@ -46,3 +46,8 @@ fn language_guide() {
 fn library_reference() {
     with_stack(|| check_document("docs/library.md", compile));
 }
+
+#[test]
+fn standard_modules() {
+    with_stack(|| common::check_standard_modules(compile));
+}

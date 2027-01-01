@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use loquat::engine::STANDARD_MODULES;
 use loquat::{Engine, Host, Source};
 
 pub struct TestHost(pub Rc<RefCell<String>>);
@@ -155,4 +156,18 @@ pub fn check_document(path: &str, set_up: SetUp) {
             .map(|(line, code)| (format!("{path}:{line}"), code)),
         set_up,
     );
+}
+
+/// Runs the tests inside the modules that come with the language.
+pub fn check_standard_modules(set_up: SetUp) {
+    for (name, text) in STANDARD_MODULES {
+        let mut engine = Engine::new(Box::new(TestHost(Rc::default())));
+        set_up(&mut engine);
+        let results = engine.run_tests(&Source::new(name, text));
+        let results = results.unwrap_or_else(|error| panic!("{}", error.render(false)));
+        assert!(!results.is_empty());
+        for error in results.iter().filter_map(|result| result.error.as_ref()) {
+            panic!("{}", error.render(false));
+        }
+    }
 }

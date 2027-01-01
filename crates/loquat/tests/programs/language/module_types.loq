@@ -1,0 +1,6 @@
+# Types and fast functions of another module work in signatures and as machine code.
+import "std/stats"
+
+fast fn predict(line: stats.Line, x: float) -> float => line.at(x) + stats.mean([x, 0])
+fast fn through(a: float, b: float) -> stats.Line => stats.fit_line([0, 1], [a, b])
+print(predict(through(1, 3), 2))   # prints: 6.0

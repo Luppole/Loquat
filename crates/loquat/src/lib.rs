@@ -25,7 +25,7 @@ pub mod bytecode;
 pub mod compiler;
 pub mod context;
 pub mod diagnostic;
-mod engine;
+pub mod engine;
 mod format;
 pub mod globals;
 pub mod habits;
