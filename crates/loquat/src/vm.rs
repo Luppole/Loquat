@@ -12,6 +12,7 @@ use crate::ast::BinOp;
 use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
 use crate::context::Context;
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
+use crate::list::List;
 use crate::map::Map;
 use crate::natives::{self, Native, NATIVES};
 use crate::symbol::Symbol;
@@ -820,14 +821,13 @@ impl Vm {
                     let (target, index, value) = (self.peek(2), self.peek(1), self.peek(0));
                     let quick = match (target, index) {
                         (Value::Obj(id), Value::Int(i)) => match self.cx.heap.get_mut(id) {
-                            Obj::List(items) => items.get_mut(i as usize),
-                            _ => None,
+                            Obj::List(items) => items.set(i as usize, value),
+                            _ => false,
                         },
-                        _ => None,
+                        _ => false,
                     };
-                    match quick {
-                        Some(item) => *item = value,
-                        None => check!(self.set_index(target, index, value)),
+                    if !quick {
+                        check!(self.set_index(target, index, value));
                     }
                     let len = self.stack.len();
                     self.stack.truncate(len - 3);
@@ -872,7 +872,7 @@ impl Vm {
                             Some(n) if n < range.end => Some(Value::Int(n)),
                             _ => None,
                         },
-                        Obj::List(items) => items.get(position as usize).copied(),
+                        Obj::List(items) => items.get(position as usize),
                         Obj::Map(map) => map.next_from(position as usize).map(|(next, k, v)| {
                             next_position = next as i64;
                             key = k;
@@ -973,7 +973,7 @@ impl Vm {
                     let items = self.cx.heap.as_list(self.stack[base + slot as usize]);
                     let item = items.and_then(|items| {
                         let at = natives::position(i64::from(index), items.len())?;
-                        Some(items[at])
+                        items.get(at)
                     });
                     self.push(item.unwrap_or(Value::Nil));
                 }
@@ -983,10 +983,10 @@ impl Vm {
                     after,
                 } => {
                     let items = self.cx.heap.as_list(self.stack[base + slot as usize]);
-                    let rest = items.map_or(Vec::new(), |items| {
-                        items[before as usize..items.len() - after as usize].to_vec()
+                    let rest = items.map_or(List::new(Vec::new()), |items| {
+                        items.slice(before as usize..items.len() - after as usize)
                     });
-                    let rest = self.cx.heap.alloc_list(rest);
+                    let rest = self.cx.heap.alloc(Obj::List(rest));
                     self.push(rest);
                 }
                 Op::NoMatch(slot) => {
@@ -1356,7 +1356,7 @@ impl Vm {
             return None;
         };
         match self.cx.heap.get(id) {
-            Obj::List(items) => items.get(i as usize).copied(),
+            Obj::List(items) => items.get(i as usize),
             _ => None,
         }
     }
@@ -1434,10 +1434,12 @@ impl Vm {
             }
         }
         match (self.cx.heap.get(id), index) {
-            (Obj::List(items), Value::Int(i)) => match natives::position(i, items.len()) {
-                Some(at) => Ok(items[at]),
-                None => Err(natives::out_of_bounds(i, items.len()).into()),
-            },
+            (Obj::List(items), Value::Int(i)) => {
+                match natives::position(i, items.len()).and_then(|at| items.get(at)) {
+                    Some(item) => Ok(item),
+                    None => Err(natives::out_of_bounds(i, items.len()).into()),
+                }
+            }
             (Obj::Map(map), _) => {
                 let key = self.cx.key(index)?;
                 map.get(&key)
@@ -1484,8 +1486,8 @@ impl Vm {
         };
         if let Some(items) = self.cx.heap.as_list(target) {
             let (start, end) = bounds(items.len());
-            let items = items[start..end].to_vec();
-            return Ok(self.cx.heap.alloc_list(items));
+            let items = items.slice(start..end);
+            return Ok(self.cx.heap.alloc(Obj::List(items)));
         }
         if let Some(text) = self.cx.heap.as_str(target) {
             let part: String = if text.is_ascii() {
@@ -1516,7 +1518,9 @@ impl Vm {
                 };
                 if let Obj::List(items) = self.cx.heap.get_mut(id) {
                     match natives::position(i, items.len()) {
-                        Some(at) => items[at] = value,
+                        Some(at) => {
+                            items.set(at, value);
+                        }
                         None => return Err(natives::out_of_bounds(i, items.len()).into()),
                     }
                 }
@@ -1630,8 +1634,9 @@ impl Vm {
             let text = [&**a, &**b].concat();
             return Some(heap.alloc_str(text));
         }
-        let items = [&**heap.as_list(a)?, &**heap.as_list(b)?].concat();
-        Some(heap.alloc_list(items))
+        let mut items = heap.as_list(a)?.clone();
+        items.extend(heap.as_list(b)?);
+        Some(heap.alloc(Obj::List(items)))
     }
 
     fn repeat(&mut self, a: Value, b: Value) -> Step<Option<Value>> {
@@ -1657,7 +1662,7 @@ impl Vm {
             return Err("this list is too long".into());
         }
         let items = items.repeat(times);
-        Ok(Some(heap.alloc_list(items)))
+        Ok(Some(heap.alloc(Obj::List(items))))
     }
 
     #[cold]

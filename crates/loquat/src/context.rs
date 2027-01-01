@@ -72,7 +72,12 @@ impl Context {
         };
         match (a, b) {
             (Obj::Str(a), Obj::Str(b)) => a == b,
-            (Obj::List(a), Obj::List(b)) => all(a, b),
+            (Obj::List(a), Obj::List(b)) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b.iter())
+                        .all(|(a, b)| self.equals_at(a, b, depth))
+            }
             (Obj::Range(a), Obj::Range(b)) => a == b,
             (Obj::Instance { ty: t, fields: a }, Obj::Instance { ty: u, fields: b }) => {
                 t == u && all(a, b)
@@ -113,7 +118,7 @@ impl Context {
             if depth > MAX_DEPTH {
                 return Err("these lists are nested too deeply to compare".into());
             }
-            for (&a, &b) in a.iter().zip(b) {
+            for (a, b) in a.iter().zip(b.iter()) {
                 let order = self.compare_at(a, b, depth + 1)?;
                 if order != Ordering::Equal {
                     return Ok(order);
@@ -163,7 +168,7 @@ impl Context {
             },
             Value::Obj(id) => match self.heap.get(id) {
                 Obj::Str(s) => Key::Str(s.clone()),
-                Obj::List(items) => Key::List(keys(items)?),
+                Obj::List(items) => Key::List(keys(&items.to_vec())?),
                 Obj::Instance { ty, fields } => Key::Instance(ty.0, keys(fields)?),
                 _ => return Err(format!("{} cannot be a map key", self.a(value))),
             },
@@ -176,7 +181,7 @@ impl Context {
         match self.heap.as_list(value) {
             Some(items) => {
                 let items = items.clone();
-                self.heap.alloc_list(items)
+                self.heap.alloc(Obj::List(items))
             }
             None => value,
         }
@@ -226,7 +231,7 @@ impl Context {
             Obj::Str(text) => write_quoted(out, text),
             Obj::List(items) => {
                 out.push('[');
-                for (i, &item) in items.iter().enumerate() {
+                for (i, item) in items.iter().enumerate() {
                     if i > 0 {
                         out.push_str(", ");
                     }

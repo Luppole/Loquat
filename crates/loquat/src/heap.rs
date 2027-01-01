@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::list::List;
 use crate::value::{Obj, ObjId, Type, Value};
 
 /// Collecting less memory than this is not worth the time.
@@ -85,7 +86,7 @@ impl Heap {
     }
 
     pub fn alloc_list(&mut self, items: Vec<Value>) -> Value {
-        self.alloc(Obj::List(items))
+        self.alloc(Obj::List(List::new(items)))
     }
 
     /// Returns the one permanent object for a string constant.
@@ -127,7 +128,7 @@ impl Heap {
         }
     }
 
-    pub fn as_list(&self, value: Value) -> Option<&Vec<Value>> {
+    pub fn as_list(&self, value: Value) -> Option<&List> {
         match value {
             Value::Obj(id) => match self.get(id) {
                 Obj::List(items) => Some(items),
@@ -217,7 +218,7 @@ fn size_of_contents(obj: &Obj) -> usize {
     const VALUE: usize = std::mem::size_of::<Value>();
     match obj {
         Obj::Str(s) => s.len(),
-        Obj::List(items) => items.capacity() * VALUE,
+        Obj::List(items) => items.bytes(),
         Obj::Map(map) => map.len() * 6 * VALUE,
         Obj::Closure { captures, .. } => captures.len() * VALUE,
         Obj::Instance { fields, .. } => fields.len() * VALUE,
@@ -229,7 +230,7 @@ fn size_of_contents(obj: &Obj) -> usize {
 fn each_child(obj: &Obj, f: &mut impl FnMut(Value)) {
     match obj {
         Obj::Free(_) | Obj::Str(_) | Obj::Range(_) | Obj::Native(_) => {}
-        Obj::List(items) => items.iter().copied().for_each(f),
+        Obj::List(items) => items.values().iter().copied().for_each(f),
         Obj::Map(map) => map.iter().for_each(|(key, value)| {
             f(key);
             f(value);
