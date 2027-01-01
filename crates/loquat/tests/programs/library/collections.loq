@@ -1,0 +1,13 @@
+let xs = [1, 2, 3]
+xs.insert(1, 9)
+xs.insert(4, 7)
+xs.extend([8])
+print(xs, xs.index_of(9), xs.index_of(100), xs.contains(3), xs.reverse())   # prints: [1, 9, 2, 3, 7, 8] 1 nil true [8, 7, 3, 2, 9, 1]
+let ys = xs.copy()
+ys.clear()
+print(len(xs), ys, xs.first(), xs.last(), [].first(), [].pop())   # prints: 6 [] 1 8 nil nil
+let m = {a: 1, b: 2}
+let n = m.copy()
+n.clear()
+print(m.values(), m.entries(), n, m.has("a"), m.remove("zz"))   # prints: [1, 2] [["a", 1], ["b", 2]] {} true nil
+print(max([]), [0, 1].contains(1.0))   # prints: nil true

@@ -1,0 +1,7 @@
+print("  a b ".trim() + "|", "a,b,c".split(","), "a  b".split(), "x\ny".lines())   # prints: a b| ["a", "b", "c"] ["a", "b"] ["x", "y"]
+print("abc".upper(), "ABC".lower(), "a-b-c".replace("-", "+"), "abc".chars())   # prints: ABC abc a+b+c ["a", "b", "c"]
+print("hello".starts_with("he"), "hello".ends_with("lo"), "hello".index_of("l"), "x".index_of("y"))   # prints: true true 2 nil
+print("7".pad_left(3, "0"), "ab".pad_right(4) + "|", [1, 2].join("-"), ["a", "b"].join())   # prints: 007 ab  | 1-2 ab
+print(ord("a"), chr(98), fixed(3.14159, 2), repr("x"), str(1.0))   # prints: 97 b 3.14 "x" 1.0
+# Methods of built-in types can be used in pipes, and the other way around.
+print("a b" |> split(" ") |> join("+"), trim(" x "), "abc".len(), [3, 1].sort())   # prints: a+b x 3 [1, 3]
