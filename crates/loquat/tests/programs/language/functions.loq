@@ -69,6 +69,6 @@ print(deep(20_000))   # prints: 20000
 # Parameters can take their argument apart.
 struct P(x, y)
 fn swap([a, b]) => [b, a]
-fn add(P(x, y), {z}, w = 1) => x + y + z + w
-print(swap([1, 2]), add(P(1, 2), {z: 3}), {a: 1}.entries().map(fn([k, v]) => k + str(v)))   # prints: [2, 1] 7 ["a1"]
+fn total(P(x, y), {z}, w = 1) => x + y + z + w
+print(swap([1, 2]), total(P(1, 2), {z: 3}), {a: 1}.entries().map(fn([k, v]) => k + str(v)))   # prints: [2, 1] 7 ["a1"]
 print(try { swap([1]) } catch e { e.message })   # prints: no pattern matches [1]
