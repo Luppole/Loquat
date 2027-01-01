@@ -1,5 +1,6 @@
 //! The instructions that the compiler emits and the virtual machine runs.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -299,7 +300,8 @@ impl Function {
     }
 
     /// Lists the instructions of this function and of the ones inside it.
-    pub fn disassemble(&self, symbols: &Symbols, show: &dyn Fn(Value) -> String) -> String {
+    pub fn disassemble(&self, names: &Names, show: &dyn Fn(Value) -> String) -> String {
+        let symbols = names.symbols;
         let mut out = format!(
             "== {} ({} params, {} locals) ==\n",
             self.name, self.params, self.locals
@@ -316,6 +318,8 @@ impl Function {
             let _ = write!(out, "{i:04} {shown:>4}  ");
             let text = match *op {
                 Op::Const(c) => format!("Const {}", show(self.constants[c as usize])),
+                Op::GetGlobal(slot) => format!("GetGlobal {}", names.global(slot)),
+                Op::SetGlobal(slot) => format!("SetGlobal {}", names.global(slot)),
                 Op::GetField { name, .. } => format!("GetField .{}", symbols.name(name)),
                 Op::SetField { name, .. } => format!("SetField .{}", symbols.name(name)),
                 Op::FieldOfLocal { slot, name, .. } => {
@@ -350,9 +354,25 @@ impl Function {
         let nested = self.functions.iter().map(|(f, _)| f);
         for function in nested.chain(methods.map(|(_, f, _)| f)) {
             out.push('\n');
-            out.push_str(&function.disassemble(symbols, show));
+            out.push_str(&function.disassemble(names, show));
         }
         out
+    }
+}
+
+/// What [`Function::disassemble`] needs to show names instead of numbers.
+pub struct Names<'a> {
+    pub symbols: &'a Symbols,
+    /// By slot.
+    pub globals: HashMap<u32, &'a str>,
+}
+
+impl Names<'_> {
+    fn global(&self, slot: u32) -> String {
+        match self.globals.get(&slot) {
+            Some(name) => name.to_string(),
+            None => slot.to_string(),
+        }
     }
 }
 

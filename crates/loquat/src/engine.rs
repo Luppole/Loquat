@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast::{Name, Program, StmtKind};
-use crate::bytecode::Function;
+use crate::bytecode::{Function, Names};
 use crate::compiler::{self, Compiled, Input};
 use crate::context::Context;
 use crate::diagnostic::{Diagnostic, Source};
@@ -140,7 +140,12 @@ impl Engine {
     }
 
     pub fn disassemble(&self, function: &Function) -> String {
-        function.disassemble(&self.vm.cx.symbols, &|value| self.vm.cx.repr(value))
+        let modules = self.globals.modules.iter().flatten();
+        let names = Names {
+            symbols: &self.vm.cx.symbols,
+            globals: modules.map(|(name, g)| (g.slot, &**name)).collect(),
+        };
+        function.disassemble(&names, &|value| self.vm.cx.repr(value))
     }
 
     /// The text of a value as it would appear in a program.
