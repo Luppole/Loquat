@@ -98,9 +98,7 @@ pub fn name_hint(name: &str) -> Option<&'static str> {
         "np" | "numpy" => {
             "matrices are in `import \"std/matrix\"`, and `sqrt(x)` or `sum(xs)` need no module"
         }
-        "math" | "Math" => {
-            "functions such as `sqrt(x)` and `sin(x)` need no module"
-        }
+        "math" | "Math" => "functions such as `sqrt(x)` and `sin(x)` need no module",
         "pass" => "an empty block is `{}`",
         "enumerate" => "write `for i, x in xs { ... }`",
         "isinstance" | "typeof" => "use `type(x) == \"int\"`",
