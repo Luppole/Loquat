@@ -123,11 +123,16 @@ all functions it can reach, with Cranelift. That takes about a millisecond.
 - **Objects** keep their place on the heap as an index, next to the address of their
   items. The address is looked up again only when an object comes from a list, a
   field or a call.
-- **Checks** stay. Each int operation tests for an overflow and each index for its
+- **Checks** stay, except in loops that were checked at once. Each int operation tests for an overflow and each index for its
   range, and the code for the error is moved away from the loop.
-- **Rows of matrices** are looked up before a loop instead of in every round, if
+- **Rows of matrices**, and numbers in structs, are looked up before a loop instead of in every round, if
   nothing in the loop can move or replace them. If the row does not exist, nothing
   happens until the loop gets there, so the error is the same one.
+- **Whole loops** are checked at once. An index such as `2 * i + k` grows evenly, so if
+  it is right in the first and the last round, it is right in all of them, and nothing
+  overflows. Each innermost loop over a range is there twice: without checks for when
+  that is so, and with them for when it is not. This also sees through small functions
+  (`codegen/ranges.rs`).
 - **Small functions** are copied into their callers.
 - **The garbage collector** finds the objects of running functions in a separate list
   of roots. A function that makes no objects, and calls none that does, skips this.
