@@ -93,6 +93,14 @@ fn modules_run_once_and_check_runs_nothing() {
 
 #[test]
 fn test_blocks() {
+    let quiet = folder(
+        "quiet",
+        &[("main.loq", "print(1)\ntest \"fine\" { assert true }")],
+    );
+    let run = loquat(&["test", quiet.to_str().unwrap()], "");
+    assert!(run.ok);
+    assert!(!run.out.contains("1\n"));
+
     let program = "fn double(x) => x * 2\n\
         test \"works\" { assert double(2) == 4 }\n\
         test \"fails\" { assert double(2) == 5 }";

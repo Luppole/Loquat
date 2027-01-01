@@ -1,8 +1,10 @@
 //! Connects programs to the terminal and the file system.
 
+use std::cell::RefCell;
 use std::io::{self, BufRead, BufWriter, IsTerminal, Stdout, Write};
 use std::path::Path;
 use std::process::exit;
+use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use loquat::Host;
@@ -13,6 +15,8 @@ pub struct Terminal {
     interactive: bool,
     start: Instant,
     args: Vec<String>,
+    /// Where output goes instead of the terminal, if set.
+    capture: Option<Rc<RefCell<String>>>,
 }
 
 impl Terminal {
@@ -22,7 +26,15 @@ impl Terminal {
             interactive: io::stdout().is_terminal(),
             start: Instant::now(),
             args,
+            capture: None,
         }
+    }
+
+    /// Creates a host that keeps the output of a program in `output`.
+    pub fn captured(output: Rc<RefCell<String>>) -> Self {
+        let mut terminal = Terminal::new(Vec::new());
+        terminal.capture = Some(output);
+        terminal
     }
 
     fn check(&mut self, result: io::Result<()>) {
@@ -50,6 +62,10 @@ impl Drop for Terminal {
 
 impl Host for Terminal {
     fn write(&mut self, text: &str) {
+        if let Some(capture) = &self.capture {
+            capture.borrow_mut().push_str(text);
+            return;
+        }
         let result = self.out.write_all(text.as_bytes());
         self.check(result);
         if self.interactive {

@@ -3,6 +3,7 @@
 mod host;
 mod repl;
 
+use std::cell::RefCell;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -144,14 +145,20 @@ fn test(paths: &[&str]) -> Result<(), String> {
     for file in files {
         let name = file.display().to_string();
         let source = load(&name)?;
-        let results = match engine(&[]).run_tests(&source) {
+        let output = Rc::new(RefCell::new(String::new()));
+        let mut engine = Engine::new(Box::new(Terminal::captured(output.clone())));
+        let results = match engine.run_tests(&source) {
             Ok(results) => results,
             Err(error) => {
                 failed += 1;
-                println!("FAIL {name}\n{}", render(&error));
+                println!("FAIL {name}\n{}{}", output.borrow(), render(&error));
                 continue;
             }
         };
+        // What a program prints only matters when something is wrong.
+        if results.iter().any(|result| result.error.is_some()) {
+            print!("{}", output.borrow());
+        }
         for result in results {
             match result.error {
                 None => {
