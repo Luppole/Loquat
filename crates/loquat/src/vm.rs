@@ -12,6 +12,7 @@ use crate::ast::BinOp;
 use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
 use crate::context::{with_article, Context};
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
+use crate::habits;
 use crate::ir::{Code, FuncId};
 use crate::list::List;
 use crate::machine::{Failure, Machine, Runtime};
@@ -1423,7 +1424,9 @@ impl Vm {
             Value::Nil => format!("nil has no field or method `{wanted}`"),
             _ => format!("{} has no field or method `{wanted}`", self.cx.a(value)),
         };
-        if let Some(better) = suggest(wanted, names) {
+        if let Some(hint) = habits::method_hint(wanted) {
+            message.push_str(&format!(", {hint}"));
+        } else if let Some(better) = suggest(wanted, names) {
             message.push_str(&format!(", did you mean `{better}`?"));
         }
         message

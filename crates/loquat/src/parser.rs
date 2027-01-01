@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::ast::*;
 use crate::diagnostic::{Diagnostic, Source, Span};
+use crate::habits::syntax_hint;
 use crate::lexer::{lex, Keyword, StrPart, Tok, Token};
 
 type Parse<T> = Result<T, Diagnostic>;
@@ -36,7 +37,7 @@ pub fn parse(source: &Rc<Source>) -> Parse<Program> {
             // More input could fix this, so it is no mistake yet.
             Err(error) if error.incomplete && errors.is_empty() => return Err(error),
             Err(error) => {
-                errors.push(error);
+                errors.push(parser.with_habit(error));
                 parser.recover();
             }
         }
@@ -231,6 +232,16 @@ impl Parser<'_> {
             }
             Ok((items, p.advance().span))
         })
+    }
+
+    fn with_habit(&self, error: Diagnostic) -> Diagnostic {
+        let at = self.tokens.iter().position(|t| t.span == error.span);
+        match at.and_then(|at| syntax_hint(&self.tokens, at)) {
+            Some(hint) if error.hint.is_none() || error.message.starts_with("expected `=`") => {
+                error.with_hint(hint)
+            }
+            _ => error,
+        }
     }
 
     /// Continues after a mistake, at the next line that looks like the start of

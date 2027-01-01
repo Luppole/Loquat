@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use crate::diagnostic::{Diagnostic, Source, Span};
+use crate::habits;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
@@ -119,11 +120,9 @@ impl Lexer<'_> {
                     let Some(sym) = SYMBOLS.iter().copied().find(|s| rest.starts_with(s)) else {
                         self.pos += c.len_utf8();
                         let error = self.error(start, format!("unexpected character `{c}`"));
-                        return Err(match c {
-                            '&' => error.with_hint("use `and` for logical and"),
-                            '!' => error.with_hint("use `not` for logical not"),
-                            '\'' => error.with_hint("strings use double quotes"),
-                            _ => error,
+                        return Err(match habits::character_hint(c) {
+                            Some(hint) => error.with_hint(hint),
+                            None => error,
                         });
                     };
                     self.pos += sym.len();

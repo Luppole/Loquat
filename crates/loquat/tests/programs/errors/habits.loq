@@ -1,0 +1,6 @@
+fn total(n) {
+    var sum = 0
+    for i in range(n) { sum += i }   # error: write `0..n`
+    if sum == None { pass }   # error: did you mean `nil`
+    println(sum)   # error: did you mean `print`
+}

@@ -28,6 +28,7 @@ pub mod diagnostic;
 mod engine;
 mod format;
 pub mod globals;
+pub mod habits;
 pub mod heap;
 mod host;
 pub mod ir;

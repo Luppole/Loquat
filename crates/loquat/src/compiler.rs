@@ -16,6 +16,7 @@ use crate::ast::{self, *};
 use crate::bytecode::*;
 use crate::diagnostic::{arity_message, count, suggest, Diagnostic, Source, Span};
 use crate::globals::{Callable, Constant, Global, GlobalKind, Globals, TypeInfo, BUILTINS};
+use crate::habits;
 use crate::heap::Heap;
 use crate::ir::{Code, FuncId};
 use crate::lexer::Keyword;
@@ -441,26 +442,16 @@ impl Compiler<'_> {
 
     fn undefined(&self, name: &str, span: Span) -> Diagnostic {
         let error = self.error(span, format!("`{name}` is not defined"));
-        let known = match name {
-            "null" | "None" | "undefined" => Some("nil"),
-            "this" => Some("self"),
-            "True" => Some("true"),
-            "False" => Some("false"),
-            "function" | "def" | "func" => Some("fn"),
-            "const" => Some("let"),
-            "class" => Some("struct"),
-            "elif" => Some("else if"),
-            "switch" => Some("match"),
-            "println" | "echo" | "console" => Some("print"),
-            _ => None,
-        };
+        if let Some(hint) = habits::name_hint(name) {
+            return error.with_hint(hint);
+        }
         let locals = self.functions.iter().flat_map(|f| &f.locals);
         let modules = [self.module, BUILTINS].map(|m| &self.globals.modules[m]);
         let names = locals
             .map(|l| &*l.name)
             .chain(modules.into_iter().flat_map(|m| m.keys().map(|n| &**n)))
             .chain(Keyword::ALL.iter().copied());
-        match known.or_else(|| suggest(name, names)) {
+        match habits::translation(name).or_else(|| suggest(name, names)) {
             Some(better) => error.did_you_mean(better),
             None => error,
         }
