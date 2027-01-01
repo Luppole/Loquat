@@ -435,6 +435,10 @@ print(shapes.circle(3))   # prints: Circle(r: 3)
 print(s.total())   # prints: 1
 ```
 
+Modules whose path starts with `std/` come with the language, such as
+`import "std/linalg"`. The [library reference](library.md#modules-for-calculations)
+lists them.
+
 ## Tests
 
 Tests live next to the code they check. `loquat test file.loq` runs them, and a

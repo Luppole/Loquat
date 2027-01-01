@@ -373,7 +373,11 @@ impl Compiler<'_> {
     }
 
     fn resolve(&mut self, name: &str) -> Option<Place> {
-        let current = self.functions.len() - 1;
+        let Some(current) = self.functions.len().checked_sub(1) else {
+            // The script is done, and only types of functions are left.
+            let global = self.globals.lookup(self.module, name)?;
+            return Some(Place::Global(global.clone()));
+        };
         if let Some(local) = self.functions[current]
             .locals
             .iter()

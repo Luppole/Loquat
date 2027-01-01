@@ -1,0 +1,244 @@
+# Linear algebra with matrices, which are lists of rows.
+#
+# All functions run as machine code. They give new matrices and never change
+# their arguments.
+
+fast fn zeros(rows: int, columns: int) -> [[float]] => [[0.0] * columns for _ in 0..rows]
+
+fast fn identity(n: int) -> [[float]] {
+    let out = zeros(n, n)
+    for i in 0..n { out[i][i] = 1.0 }
+    out
+}
+
+fast fn transpose(a: [[float]]) -> [[float]] {
+    if len(a) == 0 { return [] }
+    [[a[i][j] for i in 0..len(a)] for j in 0..len(a[0])]
+}
+
+fast fn add(a: [[float]], b: [[float]]) -> [[float]] {
+    [[a[i][j] + b[i][j] for j in 0..len(a[i])] for i in 0..len(a)]
+}
+
+fast fn subtract(a: [[float]], b: [[float]]) -> [[float]] {
+    [[a[i][j] - b[i][j] for j in 0..len(a[i])] for i in 0..len(a)]
+}
+
+fast fn scale(a: [[float]], factor: float) -> [[float]] {
+    [[x * factor for x in row] for row in a]
+}
+
+# The product of two matrices.
+fast fn multiply(a: [[float]], b: [[float]]) -> [[float]] {
+    assert_size(len(a) == 0 or len(a[0]) == len(b))
+    let columns = if len(b) == 0 { 0 } else { len(b[0]) }
+    let out = zeros(len(a), columns)
+    for i in 0..len(a) {
+        let row = out[i]
+        # Going through `b` row by row is much faster than column by column.
+        for k in 0..len(b) {
+            let factor = a[i][k]
+            for j in 0..columns { row[j] += factor * b[k][j] }
+        }
+    }
+    out
+}
+
+# The product of a matrix and a vector.
+fast fn apply(a: [[float]], v: [float]) -> [float] => [dot(row, v) for row in a]
+
+fast fn dot(a: [float], b: [float]) -> float {
+    assert_size(len(a) == len(b))
+    var total = 0.0
+    for i in 0..len(a) { total += a[i] * b[i] }
+    total
+}
+
+# The length of a vector.
+fast fn norm(v: [float]) -> float => sqrt(dot(v, v))
+
+# The square parts `L` and `U` of a matrix in one, the order of its rows, and
+# whether that order swaps an odd number of rows.
+struct Decomposition(lu: [[float]], order: [int], odd: bool, singular: bool)
+
+fast fn decompose(a: [[float]]) -> Decomposition {
+    let n = len(a)
+    for row in a { assert_size(len(row) == n) }
+    let lu = [row.copy() for row in a]
+    let order = [i for i in 0..n]
+    let out = Decomposition(lu, order, false, false)
+    for k in 0..n {
+        # The largest pivot gives the smallest rounding errors.
+        var best = k
+        for i in k + 1..n {
+            if abs(lu[i][k]) > abs(lu[best][k]) { best = i }
+        }
+        if lu[best][k] == 0.0 {
+            out.singular = true
+            continue
+        }
+        if best != k {
+            let row = lu[k]
+            lu[k] = lu[best]
+            lu[best] = row
+            let position = order[k]
+            order[k] = order[best]
+            order[best] = position
+            out.odd = not out.odd
+        }
+        let pivot = lu[k]
+        for i in k + 1..n {
+            let row = lu[i]
+            let factor = row[k] / pivot[k]
+            row[k] = factor
+            for j in k + 1..n { row[j] -= factor * pivot[j] }
+        }
+    }
+    out
+}
+
+fast fn determinant(a: [[float]]) -> float {
+    let d = decompose(a)
+    var out = if d.odd { -1.0 } else { 1.0 }
+    for i in 0..len(a) { out *= d.lu[i][i] }
+    out
+}
+
+fast fn solve_with(d: Decomposition, b: [float]) -> [float] {
+    let n = len(d.lu)
+    assert_size(len(b) == n)
+    let x = [b[i] for i in d.order]
+    for i in 0..n {
+        for j in 0..i { x[i] -= d.lu[i][j] * x[j] }
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        for j in i + 1..n { x[i] -= d.lu[i][j] * x[j] }
+        x[i] /= d.lu[i][i]
+    }
+    x
+}
+
+# Finds `x` so that `a` times `x` is `b`.
+fn solve(a: [[float]], b: [float]) -> [float] {
+    let d = decompose(a)
+    if d.singular { throw Error("this matrix is singular, so there is no single solution") }
+    solve_with(d, b)
+}
+
+fn inverse(a: [[float]]) -> [[float]] {
+    let d = decompose(a)
+    if d.singular { throw Error("this matrix is singular, so it has no inverse") }
+    columns_of_inverse(d)
+}
+
+fast fn columns_of_inverse(d: Decomposition) -> [[float]] {
+    transpose([solve_with(d, unit) for unit in identity(len(d.lu))])
+}
+
+# Finds the `x` for which `a` times `x` comes closest to `b`. The matrix can have
+# more rows than columns, as when a curve is fitted to many points.
+fn least_squares(a: [[float]], b: [float]) -> [float] {
+    let t = transpose(a)
+    solve(multiply(t, a), apply(t, b))
+}
+
+struct Eigen(values: [float], vectors: [[float]])
+
+# The eigenvalues of a symmetric matrix from large to small, and for each one
+# its vector. Uses Jacobi's method.
+fast fn eigen(a: [[float]]) -> Eigen {
+    let n = len(a)
+    for row in a { assert_size(len(row) == n) }
+    let m = [row.copy() for row in a]
+    let v = identity(n)
+    for _ in 0..100 {
+        var off = 0.0
+        for i in 0..n {
+            for j in i + 1..n { off += m[i][j] * m[i][j] }
+        }
+        if off < 1e-300 { break }
+        for p in 0..n {
+            for q in p + 1..n {
+                if m[p][q] != 0.0 { rotate(m, v, p, q) }
+            }
+        }
+    }
+    let values = [m[i][i] for i in 0..n]
+    # Puts them in order, with the vectors.
+    for i in 0..n {
+        var best = i
+        for j in i + 1..n {
+            if values[j] > values[best] { best = j }
+        }
+        let value = values[i]
+        values[i] = values[best]
+        values[best] = value
+        let vector = v[i]
+        v[i] = v[best]
+        v[best] = vector
+    }
+    Eigen(values, v)
+}
+
+fast fn rotate(m: [[float]], v: [[float]], p: int, q: int) {
+    let theta = (m[q][q] - m[p][p]) / (2.0 * m[p][q])
+    let sign = if theta < 0.0 { -1.0 } else { 1.0 }
+    let t = sign / (abs(theta) + sqrt(theta * theta + 1.0))
+    let c = 1.0 / sqrt(t * t + 1.0)
+    let s = t * c
+    for k in 0..len(m) {
+        let kp = m[k][p]
+        let kq = m[k][q]
+        m[k][p] = c * kp - s * kq
+        m[k][q] = s * kp + c * kq
+    }
+    for k in 0..len(m) {
+        let pk = m[p][k]
+        let qk = m[q][k]
+        m[p][k] = c * pk - s * qk
+        m[q][k] = s * pk + c * qk
+    }
+    for k in 0..len(m) {
+        let pk = v[p][k]
+        let qk = v[q][k]
+        v[p][k] = c * pk - s * qk
+        v[q][k] = s * pk + c * qk
+    }
+    # Exactly zero in theory, and rounding must not keep the loop going.
+    m[p][q] = 0.0
+    m[q][p] = 0.0
+}
+
+fast fn assert_size(fits: bool) {
+    if not fits { throw Error("the sizes of these matrices or vectors do not fit together") }
+}
+
+fn is_close(a, b) => zip(a, b) |> all(fn([x, y]) => abs(x - y) < 1e-9)
+
+test "products" {
+    assert multiply([[1, 2], [3, 4]], [[5, 6], [7, 8]]) == [[19.0, 22.0], [43.0, 50.0]]
+    assert multiply([[1, 2, 3]], [[1], [2], [3]]) == [[14.0]]
+    assert apply([[1, 2], [3, 4]], [1, 1]) == [3.0, 7.0]
+    assert transpose([[1, 2, 3]]) == [[1.0], [2.0], [3.0]]
+}
+
+test "equations" {
+    let a = [[0, 2, 1], [1, -2, -3], [-1, 1, 2]]
+    assert is_close(solve(a, [-8, 0, 3]), [-4, -5, 2])
+    assert is_close(multiply(a, inverse(a))[1], [0, 1, 0])
+    assert abs(determinant(a) - 1) < 1e-12
+    assert determinant([[1, 2], [2, 4]]) == 0.0
+    assert "singular" in try { str(solve([[1, 2], [2, 4]], [1, 2])) } catch e { e.message }
+}
+
+test "a line through points" {
+    let xs = [0, 1, 2, 3]
+    assert is_close(least_squares([[1, x] for x in xs], [1, 3, 5, 7]), [1, 2])
+}
+
+test "eigenvalues" {
+    let found = eigen([[2, 1], [1, 2]])
+    assert is_close(found.values, [3, 1])
+    assert abs(abs(found.vectors[0][0]) - sqrt(0.5)) < 1e-9
+}

@@ -61,7 +61,7 @@ print(pi |> fixed(2), ord("a"), chr(98))   # prints: 3.14 97 b
 | `round(x, digits = 0)` | rounds to the nearest. Halves go away from zero |
 | `sqrt(x)` `exp(x)` `log(x)` | square root, exponential and natural logarithm |
 | `sin(x)` `cos(x)` `tan(x)` `atan2(y, x)` | trigonometry, in radians |
-| `min(...)` `max(...)` | the smallest or largest argument, or item of a single list. `nil` if there is none |
+| `min(...)` `max(...)` | the smallest or largest argument, or item of a single list, which must not be empty |
 | `random()` | a random float from 0 up to 1 |
 | `random_int(low, high)` | a random integer, including both ends |
 | `seed(n)` | makes the random numbers that follow repeatable |
@@ -192,3 +192,67 @@ print(iterate(1, fn(x) => x * 2) |> take_while(fn(x) => x < 50))   # prints: [1,
 
 `Error(message)` makes an error to `throw`. Errors of the language itself have the
 same type, so `catch e { e.message }` works for both.
+
+## Modules for calculations
+
+These modules are written in Loquat with `fast` functions, so they run as
+machine code. Lists of ints also work where a `[float]` is wanted.
+
+`import "std/linalg"` works on matrices, which are lists of rows:
+
+| Function | Result |
+| --- | --- |
+| `zeros(rows, columns)` `identity(n)` | new matrices |
+| `add(a, b)` `subtract(a, b)` `scale(a, x)` `transpose(a)` | item by item |
+| `multiply(a, b)` `apply(a, v)` | the product with a matrix, or with a vector |
+| `dot(v, w)` `norm(v)` | the product of two vectors, and the length of one |
+| `solve(a, b)` | the `x` for which `a` times `x` is `b` |
+| `least_squares(a, b)` | the `x` that comes closest, for more rows than columns |
+| `inverse(a)` `determinant(a)` | of a square matrix |
+| `eigen(a)` | `values` and `vectors` of a symmetric matrix, from large to small |
+
+```loq
+import "std/linalg"
+let a = [[2, 1], [1, 3]]
+print(linalg.solve(a, [3, 5]))   # prints: [0.8, 1.4]
+print(linalg.multiply(a, a), linalg.determinant(a))   # prints: [[5.0, 5.0], [5.0, 10.0]] 5.0
+```
+
+`import "std/stats"`:
+
+| Function | Result |
+| --- | --- |
+| `mean(xs)` `median(xs)` `quantile(xs, q)` | averages, and the value that a share `q` lies below |
+| `variance(xs)` `deviation(xs)` | of a sample, so they divide by one less than the count |
+| `covariance(xs, ys)` `correlation(xs, ys)` | how two lists go together |
+| `fit_line(xs, ys)` | the best line, with `slope`, `start` and `at(x)` |
+| `histogram(xs, low, high, bins)` | how many numbers are in each part |
+| `random_normal(center, deviation)` | a random number from the normal distribution |
+
+`import "std/numbers"`:
+
+| Function | Result |
+| --- | --- |
+| `gcd(a, b)` `lcm(a, b)` | greatest common divisor, least common multiple |
+| `is_prime(n)` `primes(limit)` | one number, or all primes up to the limit |
+| `factors(n)` `divisors(n)` | prime factors with repeats, and all divisors |
+| `power_mod(a, n, m)` `multiply_mod(a, b, m)` | the remainder of a power or a product |
+| `factorial(n)` `binomial(n, k)` | counting |
+
+`import "std/signal"`:
+
+| Function | Result |
+| --- | --- |
+| `fft(c)` `inverse_fft(c)` | the Fourier transform of a `Complex(re, im)`, whose length is a power of two |
+| `real(xs)` `magnitudes(c)` | from a list to `Complex`, and the strength of each part |
+| `convolve(a, b)` | all sums of products, as for polynomials |
+| `moving_average(xs, size)` | the average over a window |
+
+```loq
+import "std/numbers"
+import "std/signal"
+import "std/stats"
+print(numbers.factors(360), numbers.power_mod(2, 100, 1_000_007))   # prints: [2, 2, 2, 3, 3, 5] 698635
+print(signal.convolve([1, 2], [1, 3]))   # prints: [1.0, 5.0, 6.0]
+print(stats.median([3, 1, 2]), stats.fit_line([0, 1], [1, 3]).at(2))   # prints: 2.0 5.0
+```

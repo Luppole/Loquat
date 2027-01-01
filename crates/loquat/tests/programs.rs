@@ -54,3 +54,8 @@ fn library_reference_is_complete() {
         .collect();
     assert!(missing.is_empty(), "not documented: {missing:?}");
 }
+
+#[test]
+fn standard_modules() {
+    common::check_standard_modules(interpret);
+}

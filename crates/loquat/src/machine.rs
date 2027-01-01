@@ -285,9 +285,6 @@ impl Runtime<'_> {
     /// The smallest or the largest item.
     pub fn extreme(&self, id: u64, wanted: Ordering) -> Op<u64> {
         let list = self.list(id);
-        if list.is_empty() {
-            return Err("this list is empty, so it has no smallest or largest item".into());
-        }
         let best = natives::extreme_of(&self.vm.cx, list.iter(), wanted)?;
         Ok(self.to_raw(best))
     }

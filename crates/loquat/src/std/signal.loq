@@ -1,0 +1,129 @@
+# Signals, frequencies and convolutions.
+
+# Complex numbers as two lists of the same length.
+struct Complex(re: [float], im: [float])
+
+# The fast Fourier transform. The length has to be a power of two.
+fast fn fft(signal: Complex) -> Complex => transform(signal, -1.0)
+
+# Turns frequencies back into the signal.
+fast fn inverse_fft(spectrum: Complex) -> Complex {
+    let out = transform(spectrum, 1.0)
+    let n = len(out.re)
+    Complex([x / n for x in out.re], [x / n for x in out.im])
+}
+
+fast fn transform(input: Complex, sign: float) -> Complex {
+    let n = len(input.re)
+    if len(input.im) != n { throw Error("both parts need the same length") }
+    if n == 0 or bit_and(n, n - 1) != 0 { throw Error("the length has to be a power of two") }
+    let re = input.re.copy()
+    let im = input.im.copy()
+    # Puts the items in the order of their reversed bits.
+    var j = 0
+    for i in 1..n {
+        var bit = n // 2
+        while bit_and(j, bit) != 0 {
+            j -= bit
+            bit //= 2
+        }
+        j += bit
+        if i < j {
+            let a = re[i]
+            re[i] = re[j]
+            re[j] = a
+            let b = im[i]
+            im[i] = im[j]
+            im[j] = b
+        }
+    }
+    let cosines = [cos(2.0 * pi * k / n) for k in 0..n // 2]
+    let sines = [sign * sin(2.0 * pi * k / n) for k in 0..n // 2]
+    var size = 2
+    while size <= n {
+        let half = size // 2
+        let stride = n // size
+        for start in (0..n).step(size) {
+            for k in 0..half {
+                let c = cosines[k * stride]
+                let s = sines[k * stride]
+                let a = start + k
+                let b = a + half
+                let x = re[b] * c - im[b] * s
+                let y = re[b] * s + im[b] * c
+                re[b] = re[a] - x
+                im[b] = im[a] - y
+                re[a] += x
+                im[a] += y
+            }
+        }
+        size *= 2
+    }
+    Complex(re, im)
+}
+
+# A complex signal without an imaginary part.
+fast fn real(xs: [float]) -> Complex => Complex(xs, [0.0] * len(xs))
+
+# How strong each frequency is.
+fast fn magnitudes(c: Complex) -> [float] {
+    [sqrt(c.re[i] ** 2 + c.im[i] ** 2) for i in 0..len(c.re)]
+}
+
+# All sums of products where the indexes add up, as when polynomials are
+# multiplied.
+fast fn convolve(a: [float], b: [float]) -> [float] {
+    if len(a) == 0 or len(b) == 0 { return [] }
+    let needed = len(a) + len(b) - 1
+    # For short lists, the direct way is faster and exact.
+    if min(len(a), len(b)) <= 32 {
+        let out = [0.0] * needed
+        for i in 0..len(a) {
+            for j in 0..len(b) { out[i + j] += a[i] * b[j] }
+        }
+        return out
+    }
+    var size = 1
+    while size < needed { size *= 2 }
+    let x = fft(real(a + [0.0] * (size - len(a))))
+    let y = fft(real(b + [0.0] * (size - len(b))))
+    let product = Complex([0.0] * size, [0.0] * size)
+    for i in 0..size {
+        product.re[i] = x.re[i] * y.re[i] - x.im[i] * y.im[i]
+        product.im[i] = x.re[i] * y.im[i] + x.im[i] * y.re[i]
+    }
+    inverse_fft(product).re[0..needed]
+}
+
+# The average of each item and the ones before it, over `size` items.
+fast fn moving_average(xs: [float], size: int) -> [float] {
+    if size < 1 { throw Error("the window needs at least one item") }
+    var out = []
+    var total = 0.0
+    for i in 0..len(xs) {
+        total += xs[i]
+        if i >= size { total -= xs[i - size] }
+        if i >= size - 1 { out.push(total / size) }
+    }
+    out
+}
+
+fn is_close(a, b) => len(a) == len(b) and zip(a, b) |> all(fn([x, y]) => abs(x - y) < 1e-9)
+
+test "a wave has one frequency" {
+    let wave = [sin(2 * pi * 5 * i / 64) for i in 0..64]
+    let strength = fft(real(wave)) |> magnitudes
+    assert is_close([strength[5], strength[6], strength[59]], [32, 0, 32])
+    assert is_close(inverse_fft(fft(real(wave))).re, wave)
+}
+
+test "convolutions" {
+    assert convolve([1, 2, 3], [0, 1]) == [0.0, 1.0, 2.0, 3.0]
+    let xs = [float(i % 7) for i in 0..100]
+    let direct = [sum([xs[i] * xs[n - i] for i in 0..100 if n - i in 0..100]) for n in 0..199]
+    assert is_close(convolve(xs, xs), direct)
+}
+
+test "averages" {
+    assert moving_average([1, 2, 3, 4], 2) == [1.5, 2.5, 3.5]
+}

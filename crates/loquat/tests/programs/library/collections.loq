@@ -10,4 +10,4 @@ let m = {a: 1, b: 2}
 let n = m.copy()
 n.clear()
 print(m.values(), m.entries(), n, m.has("a"), m.remove("zz"))   # prints: [1, 2] [["a", 1], ["b", 2]] {} true nil
-print(max([]), [0, 1].contains(1.0))   # prints: nil true
+print([0, 1].contains(1.0))   # prints: true

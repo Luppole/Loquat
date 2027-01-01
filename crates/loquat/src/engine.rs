@@ -261,7 +261,10 @@ impl Engine {
                 continue;
             };
             let error = |message: String| Diagnostic::new(source, *path_span, message);
-            let loaded = self.vm.cx.host.load_module(&source.name, path);
+            let loaded = match path.strip_prefix("std/") {
+                Some(name) => standard_module(name),
+                None => self.vm.cx.host.load_module(&source.name, path),
+            };
             let (name, text) = loaded.map_err(error)?;
             let module = match self.modules.get(&name) {
                 Some(ModuleState::Ready(module)) => *module,
@@ -289,4 +292,23 @@ impl Engine {
         }
         Ok(imports)
     }
+}
+
+/// Modules that are part of the language. They are written in Loquat.
+pub const STANDARD_MODULES: [(&str, &str); 4] = [
+    ("linalg", include_str!("std/linalg.loq")),
+    ("numbers", include_str!("std/numbers.loq")),
+    ("signal", include_str!("std/signal.loq")),
+    ("stats", include_str!("std/stats.loq")),
+];
+
+fn standard_module(wanted: &str) -> Result<(String, String), String> {
+    let wanted = wanted.strip_suffix(".loq").unwrap_or(wanted);
+    let found = STANDARD_MODULES.iter().find(|(name, _)| *name == wanted);
+    found
+        .map(|(name, text)| (format!("std/{name}.loq"), text.to_string()))
+        .ok_or_else(|| {
+            let names = STANDARD_MODULES.map(|(name, _)| format!("`std/{name}`"));
+            format!("there is no `std/{wanted}`, only {}", names.join(", "))
+        })
 }

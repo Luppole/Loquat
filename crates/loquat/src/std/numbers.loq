@@ -1,0 +1,133 @@
+# Number theory and counting.
+
+fast fn gcd(a: int, b: int) -> int {
+    var a = a
+    var b = b
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    abs(a)
+}
+
+fast fn lcm(a: int, b: int) -> int => if a == 0 or b == 0 { 0 } else { abs(a // gcd(a, b) * b) }
+
+fast fn is_prime(n: int) -> bool {
+    if n < 4 { return n > 1 }
+    if n % 2 == 0 or n % 3 == 0 { return false }
+    var d = 5
+    while d <= n // d {
+        if n % d == 0 or n % (d + 2) == 0 { return false }
+        d += 6
+    }
+    true
+}
+
+# All primes up to and including `limit`.
+fast fn primes(limit: int) -> [int] {
+    if limit < 2 { return [] }
+    let composite = [false] * (limit + 1)
+    var out = [2]
+    for n in (3..=limit).step(2) {
+        if composite[n] { continue }
+        out.push(n)
+        if n <= limit // n {
+            for m in (n * n..=limit).step(2 * n) { composite[m] = true }
+        }
+    }
+    out
+}
+
+# The prime factors from small to large, with repeats.
+fast fn factors(n: int) -> [int] {
+    var out = []
+    var rest = abs(n)
+    if rest < 2 { return out }
+    var d = 2
+    while d <= rest // d {
+        while rest % d == 0 {
+            out.push(d)
+            rest //= d
+        }
+        d += if d == 2 { 1 } else { 2 }
+    }
+    if rest > 1 { out.push(rest) }
+    out
+}
+
+fast fn divisors(n: int) -> [int] {
+    var small = []
+    var large = []
+    let n = abs(n)
+    var d = 1
+    while d <= n // d {
+        if n % d == 0 {
+            small.push(d)
+            if d != n // d { large.push(n // d) }
+        }
+        d += 1
+    }
+    small + large.reverse()
+}
+
+# `a * b % m` without an overflow in between, for `m` up to 2 ** 62.
+fast fn multiply_mod(a: int, b: int, m: int) -> int {
+    var a = a % m
+    var b = b % m
+    if a < 3_000_000_000 and b < 3_000_000_000 { return a * b % m }
+    var out = 0
+    while b > 0 {
+        if b % 2 == 1 { out = (out + a) % m }
+        a = (a + a) % m
+        b //= 2
+    }
+    out
+}
+
+# `base ** exponent % m`, also for a large exponent.
+fast fn power_mod(base: int, exponent: int, m: int) -> int {
+    var out = 1 % m
+    var base = base % m
+    var exponent = exponent
+    while exponent > 0 {
+        if exponent % 2 == 1 { out = multiply_mod(out, base, m) }
+        base = multiply_mod(base, base, m)
+        exponent //= 2
+    }
+    out
+}
+
+fast fn factorial(n: int) -> int {
+    var out = 1
+    for i in 2..=n { out *= i }
+    out
+}
+
+# How many ways there are to choose `k` of `n` things.
+fast fn binomial(n: int, k: int) -> int {
+    if k < 0 or k > n { return 0 }
+    var out = 1
+    for i in 1..=min(k, n - k) { out = out * (n - i + 1) // i }
+    out
+}
+
+test "divisors and primes" {
+    assert gcd(12, -18) == 6 and gcd(0, 5) == 5 and lcm(4, 6) == 12
+    assert primes(30) == [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+    assert filter(0..1000, is_prime) == primes(1000)
+    assert factors(360) == [2, 2, 2, 3, 3, 5] and factors(1) == [] and factors(97) == [97]
+    assert divisors(36) == [1, 2, 3, 4, 6, 9, 12, 18, 36]
+}
+
+test "remainders of large powers" {
+    assert power_mod(3, 200, 1_000_007) == reduce(0..200, 1, fn(x, _) => x * 3 % 1_000_007)
+    # Fermat's little theorem, for a prime above 2 ** 60.
+    let p = 1_152_921_504_606_847_009
+    assert power_mod(12345, p - 1, p) == 1
+}
+
+test "counting" {
+    assert factorial(20) == 2_432_902_008_176_640_000
+    assert binomial(5, 2) == 10 and binomial(60, 30) == 118_264_581_564_861_424
+}

@@ -551,7 +551,7 @@ pub fn extreme_of(
     wanted: Ordering,
 ) -> NativeResult {
     let Some(mut best) = items.next() else {
-        return Ok(Value::Nil);
+        return Err("this list is empty, so it has no smallest or largest item".into());
     };
     for item in items {
         if cx.compare(item, best)? == wanted {
