@@ -136,3 +136,11 @@ fn files_can_be_written_and_read() {
     let code = format!("write_file(\"{path}\", \"a\\nb\")\nread_file(\"{path}\").lines()");
     assert_eq!(loquat(&["eval", &code], "").out, "[\"a\", \"b\"]\n");
 }
+
+#[test]
+fn disasm_shows_names_and_lines() {
+    let folder = folder("disasm", &[("main.loq", "let price = 3\nprint(price)")]);
+    let run = loquat(&["disasm", folder.join("main.loq").to_str().unwrap()], "");
+    assert!(run.out.contains("   1  Int 3"), "{}", run.out);
+    assert!(run.out.contains("GetGlobal price"), "{}", run.out);
+}
