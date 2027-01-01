@@ -72,7 +72,10 @@ pub struct FnDecl {
 
 #[derive(Debug)]
 pub struct Param {
+    /// For a pattern, a name that no program can contain.
     pub ident: Ident,
+    /// `fn([x, y]) => ...` takes its argument apart.
+    pub pattern: Option<Pattern>,
     pub default: Option<Expr>,
 }
 
