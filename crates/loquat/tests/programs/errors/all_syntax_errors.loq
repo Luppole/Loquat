@@ -1,0 +1,11 @@
+fn first() {
+    let = 3   # error: expected a pattern
+    more
+}
+
+fn fine() => 1
+
+fn second(x, 2) {   # error: expected a parameter name
+    let x = 2
+}
+let third = fine() + * 2   # error: expected an expression

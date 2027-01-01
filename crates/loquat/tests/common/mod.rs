@@ -1,7 +1,7 @@
 //! Runs every program in `tests/programs` and checks what it does.
 //!
 //! - `# prints: text` is a line of output, in order.
-//! - `# error: text` marks the line that the error points at. The text is a
+//! - `# error: text` marks a line that an error points at. The text is a
 //!   part of the message or of the hint.
 //!
 //! The code blocks in `docs` are checked in the same way.
@@ -53,10 +53,11 @@ fn check(text: &str, stress: bool, set_up: SetUp) -> Result<(), String> {
         .lines()
         .filter_map(|line| after(line, "# prints:"))
         .collect();
-    let error = text
+    let errors = text
         .lines()
         .enumerate()
-        .find_map(|(i, line)| Some((i + 1, after(line, "# error:")?)));
+        .filter_map(|(i, line)| Some((i + 1, after(line, "# error:")?)));
+    let errors: Vec<(usize, &str)> = errors.collect();
 
     let output = Rc::new(RefCell::new(String::new()));
     let mut engine = Engine::new(Box::new(TestHost(output.clone())));
@@ -77,21 +78,24 @@ fn check(text: &str, stress: bool, set_up: SetUp) -> Result<(), String> {
             printed.len()
         ));
     }
-    match (result, error) {
-        (Ok(_), None) => Ok(()),
-        (Ok(_), Some((_, message))) => Err(format!("expected the error {message:?}")),
-        (Err(found), None) => Err(found.render(false)),
-        (Err(found), Some((line, message))) => {
-            let report = found.render(false);
-            let (found_line, _) = found.source.position(found.span.start);
-            if found_line != line || !report.contains(message) {
-                return Err(format!(
-                    "expected {message:?} on line {line}, got:\n{report}"
-                ));
-            }
-            Ok(())
+    let found = match &result {
+        Ok(_) => Vec::new(),
+        Err(error) => error.all().collect(),
+    };
+    let report = result.as_ref().err().map(|e| e.render(false));
+    let report = report.unwrap_or_default();
+    if found.len() != errors.len() {
+        return Err(format!("expected {} errors, got:\n{report}", errors.len()));
+    }
+    for (error, (line, message)) in found.iter().zip(errors) {
+        let (found_line, _) = error.source.position(error.span.start);
+        if found_line != line || !error.render(false).contains(message) {
+            return Err(format!(
+                "expected {message:?} on line {line}, got:\n{report}"
+            ));
         }
     }
+    Ok(())
 }
 
 pub fn check_folder(name: &str, set_up: SetUp) {

@@ -61,6 +61,7 @@ pub fn compile(
         functions: Vec::new(),
         tests: Vec::new(),
         compiled: HashMap::new(),
+        errors: Vec::new(),
     };
     compiler.declare_globals(&input.program.body, input.allow_redeclaration)?;
     compiler.functions.push(FunctionState::new(
@@ -71,14 +72,28 @@ pub fn compile(
     let span = input.program.body.span;
     compiler.hoist_globals(&input.program.body)?;
     compiler.statements(&input.program.body, Use::Value)?;
+    if let Some(error) = Diagnostic::join(std::mem::take(&mut compiler.errors)) {
+        return Err(error);
+    }
     compiler.emit(Op::Return, span);
     let script = compiler.finish_function(0, 0);
     let lowered = compiler.typed_functions(&input.program.body, code)?;
+    if let Some(error) = Diagnostic::join(std::mem::take(&mut compiler.errors)) {
+        return Err(error);
+    }
     Ok(Compiled {
         script,
         tests: compiler.tests,
         lowered,
     })
+}
+
+/// What is known about a function with types after compiling.
+pub struct TypedFunction {
+    pub name: String,
+    pub span: Span,
+    /// Why it runs in the interpreter. Empty if it runs as machine code.
+    pub problems: Vec<Diagnostic>,
 }
 
 /// What happens to the result of an expression.
@@ -203,6 +218,8 @@ struct Compiler<'a> {
     tests: Vec<(Name, Rc<Function>)>,
     /// The functions with types, by the position of their declaration.
     compiled: HashMap<u32, Rc<Function>>,
+    /// Compiling goes on after a mistake to find others.
+    errors: Vec<Diagnostic>,
 }
 
 impl Compiler<'_> {
@@ -444,7 +461,7 @@ impl Compiler<'_> {
             .chain(modules.into_iter().flat_map(|m| m.keys().map(|n| &**n)))
             .chain(Keyword::ALL.iter().copied());
         match known.or_else(|| suggest(name, names)) {
-            Some(better) => error.with_hint(format!("did you mean `{better}`?")),
+            Some(better) => error.did_you_mean(better),
             None => error,
         }
     }
@@ -629,7 +646,8 @@ impl Compiler<'_> {
                 let (Some(ident), span) = (&decl.name, decl.span) else {
                     continue;
                 };
-                self.closure(decl, ident.name.clone(), span)?;
+                let name = ident.name.clone();
+                self.or_go_on(|c| c.closure(decl, name, span));
                 let (slot, _) = self.own_global(&ident.name);
                 self.emit(Op::SetGlobal(slot), span);
             }
@@ -742,21 +760,31 @@ impl Compiler<'_> {
             code,
             &candidates,
         );
+        let is_wrong = |l: &Lowered| {
+            !l.problems.is_empty() && (l.is_fast || l.problems.iter().any(|p| p.is_mistake))
+        };
+        let wrong: HashSet<FuncId> = lowered
+            .iter()
+            .filter(|l| is_wrong(l))
+            .map(|l| l.id)
+            .collect();
         for (result, candidate) in lowered.iter_mut().zip(&candidates) {
             if result.problems.is_empty() {
                 let function = &self.compiled[&candidate.decl.span.start];
                 function.native.set(Some(result.id));
             }
-            for (i, problem) in result.problems.iter().enumerate() {
-                if result.is_fast || problem.is_mistake {
-                    let is_mistake = problem.is_mistake;
-                    let mut problem = result.problems.swap_remove(i).diagnostic;
-                    if result.is_fast && !is_mistake {
-                        let note = format!("`{}` is a `fast` function", result.name);
-                        problem.message = format!("{}, but {note}", problem.message);
-                    }
-                    return Err(problem);
+            for problem in &result.problems {
+                // The mistake in the other function is enough.
+                let is_consequence = problem.callee.is_some_and(|id| wrong.contains(&id));
+                if is_consequence || !(result.is_fast || problem.is_mistake) {
+                    continue;
                 }
+                let mut diagnostic = problem.diagnostic.clone();
+                if !problem.is_mistake {
+                    let note = format!("`{}` is a `fast` function", result.name);
+                    diagnostic.message = format!("{}, but {note}", diagnostic.message).into();
+                }
+                self.errors.push(diagnostic);
             }
         }
         Ok(lowered)
@@ -930,14 +958,68 @@ impl Compiler<'_> {
         let last = block.stmts.len().wrapping_sub(1);
         for (i, stmt) in block.stmts.iter().enumerate() {
             match &stmt.kind {
-                StmtKind::Expr(expr) if i == last => return self.expr(expr, usage),
-                _ => self.statement(stmt)?,
+                StmtKind::Expr(expr) if i == last => {
+                    if !self.or_go_on(|c| c.expr(expr, usage)) && usage != Use::Discard {
+                        self.emit(Op::Nil, block.span);
+                    }
+                    return Ok(());
+                }
+                _ => {
+                    if !self.or_go_on(|c| c.statement(stmt)) {
+                        self.declare_anyway(stmt);
+                    }
+                }
             }
         }
         if usage != Use::Discard {
             self.emit(Op::Nil, block.span);
         }
         Ok(())
+    }
+
+    /// Notes a mistake and restores the state from before. The code is useless
+    /// then, but the compiler can look for more mistakes.
+    fn or_go_on(&mut self, compile: impl FnOnce(&mut Self) -> Compile<()>) -> bool {
+        let functions = self.functions.len();
+        let f = self.f();
+        let (height, depth, slot) = (f.height, f.scope_depth, f.next_slot);
+        let (locals, loops, tries) = (f.locals.len(), f.loops.len(), f.try_depth);
+        let Err(error) = compile(self) else {
+            return true;
+        };
+        self.errors.push(error);
+        self.functions.truncate(functions);
+        let f = self.f();
+        (f.height, f.scope_depth, f.next_slot) = (height, depth, slot);
+        f.locals.truncate(locals);
+        f.loops.truncate(loops);
+        f.try_depth = tries;
+        false
+    }
+
+    /// Declares the variables of a statement with a mistake, because their uses
+    /// are right.
+    fn declare_anyway(&mut self, stmt: &Stmt) {
+        if self.at_top_level() {
+            return;
+        }
+        let result = match &stmt.kind {
+            StmtKind::Let {
+                pattern, mutable, ..
+            } => {
+                self.emit(Op::Nil, stmt.span);
+                self.bind_pattern(pattern, *mutable)
+            }
+            StmtKind::Fn(FnDecl {
+                name: Some(name), ..
+            }) => {
+                self.emit(Op::Nil, stmt.span);
+                self.bind(&name.name, false, name.span)
+            }
+            _ => Ok(()),
+        };
+        // A problem with the names themselves was the mistake.
+        drop(result);
     }
 
     fn statement(&mut self, stmt: &Stmt) -> Compile<()> {
@@ -1042,7 +1124,7 @@ impl Compiler<'_> {
         let better = better_name(&name.name).or_else(|| suggest(&name.name, known));
         Err(match better {
             Some("list") => error.with_hint("write a list of floats as `[float]`"),
-            Some(better) => error.with_hint(format!("did you mean `{better}`?")),
+            Some(better) => error.did_you_mean(better),
             None => error.with_hint("types start with a capital letter, except `int`, `float`, `bool`, `string`, `map`, `any` and lists such as `[float]`"),
         })
     }
@@ -1715,7 +1797,7 @@ impl Compiler<'_> {
                 let message = format!("`{module_name}` has nothing called `{}`", name.name);
                 let error = self.error(name.span, message);
                 Err(match suggest(&name.name, members.keys().map(|n| &**n)) {
-                    Some(better) => error.with_hint(format!("did you mean `{better}`?")),
+                    Some(better) => error.did_you_mean(better),
                     None => error,
                 })
             }

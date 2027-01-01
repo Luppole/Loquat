@@ -1,6 +1,7 @@
 //! The `loquat` command.
 
 mod host;
+mod json;
 mod native;
 mod repl;
 
@@ -18,9 +19,10 @@ const USAGE: &str = "\
 Usage: loquat [command]
 
   <file> [args]        run a program
-  run <file> [args]    run a program
+  run <file> [args]    run a program. With --json first, errors are JSON
   repl                 start an interactive prompt, the default
-  check <file>...      look for mistakes without running
+  check <file>...      look for mistakes without running. With --json first,
+                       also tells which functions run as machine code
   test <path>...       run the test blocks of files, or of all files in a folder
   fmt <path>...        lay out files in the standard style. With --check first,
                        only report the files that would change
@@ -52,11 +54,13 @@ fn start() -> ExitCode {
             Ok(())
         }
         ["eval" | "-e", code] => eval(code),
+        ["check", "--json", files @ ..] if !files.is_empty() => check_json(files),
         ["check", files @ ..] if !files.is_empty() => check(files),
         ["test", paths @ ..] if !paths.is_empty() => test(paths),
         ["fmt", "--check", paths @ ..] if !paths.is_empty() => format(paths, true),
         ["fmt", paths @ ..] if !paths.is_empty() => format(paths, false),
         ["disasm", file] => disassemble(file),
+        ["run", "--json", file, rest @ ..] => run_json(file, rest),
         ["run", file, rest @ ..] => run(file, rest),
         ["run" | "eval" | "-e" | "check" | "test" | "fmt" | "disasm", ..] => {
             Err(format!("wrong arguments for `{}`\n\n{USAGE}", args[0]))
@@ -68,6 +72,8 @@ fn start() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        // Everything that went wrong is in the output already.
+        Err(message) if message.is_empty() => ExitCode::FAILURE,
         Err(message) => {
             eprintln!("{}", message.trim_end());
             ExitCode::FAILURE
@@ -128,6 +134,34 @@ fn check(files: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     Err(reports.join("\n"))
+}
+
+/// Like `check`, for programs that read the report.
+fn check_json(files: &[&str]) -> Result<(), String> {
+    let (mut errors, mut functions) = (Vec::new(), Vec::new());
+    for file in files {
+        let source = load(file)?;
+        match engine(&[]).check(&source) {
+            Ok(found) => functions.extend(found.iter().map(|f| json::function(f, &source))),
+            Err(error) => errors.extend(json::mistakes(&error)),
+        }
+    }
+    let is_ok = errors.is_empty();
+    println!("{}", json::report(errors, functions));
+    if is_ok {
+        Ok(())
+    } else {
+        Err(String::new())
+    }
+}
+
+fn run_json(file: &str, args: &[&str]) -> Result<(), String> {
+    let source = load(file)?;
+    let result = engine(args).run(&source);
+    result.map(|_| ()).map_err(|error| {
+        let mistakes = json::mistakes(&error);
+        json::report(mistakes, Vec::new())
+    })
 }
 
 fn disassemble(file: &str) -> Result<(), String> {

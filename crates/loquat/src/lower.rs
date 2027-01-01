@@ -22,6 +22,8 @@ pub struct Problem {
     pub diagnostic: Diagnostic,
     /// Whether the program is wrong, and not just beyond machine code.
     pub is_mistake: bool,
+    /// The function that it calls and that cannot run as machine code.
+    pub callee: Option<FuncId>,
 }
 
 /// A function that might run as machine code.
@@ -116,6 +118,7 @@ impl<'a> Module<'a> {
                 problems.push(Problem {
                     diagnostic: error.with_hint(hint),
                     is_mistake: false,
+                    callee: None,
                 });
             } else {
                 let returns = returns.unwrap_or(TypeId::NIL);
@@ -165,6 +168,7 @@ impl<'a> Module<'a> {
             self.problems.entry(id).or_default().push(Problem {
                 diagnostic: Diagnostic::new(self.source, span, message),
                 is_mistake: false,
+                callee: Some(callee),
             });
         }
     }
@@ -250,6 +254,7 @@ impl Lowerer<'_, '_> {
         self.problems.push(Problem {
             diagnostic,
             is_mistake,
+            callee: None,
         });
         Stop
     }
@@ -1430,7 +1435,11 @@ impl Lowerer<'_, '_> {
                 let message = format!("{} has no field `{}`", self.a(object.ty), name.name);
                 let better = suggest(&name.name, fields.iter().map(|(field, _)| &**field));
                 let hint = better.map(|b| format!("did you mean `{b}`?"));
-                self.mistake(name.span, message, &hint.unwrap_or_default())
+                let result = self.mistake(name.span, message, &hint.unwrap_or_default());
+                if let Some(problem) = self.problems.last_mut() {
+                    problem.diagnostic.fix = better.map(Into::into);
+                }
+                result
             }
         }
     }

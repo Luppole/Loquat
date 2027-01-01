@@ -3,6 +3,9 @@
 use std::fmt::Write;
 use std::rc::Rc;
 
+/// How many mistakes a report shows at once.
+const MAX_SHOWN: usize = 10;
+
 /// A half-open byte range in a source file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Span {
@@ -71,12 +74,16 @@ pub struct TraceEntry {
 /// An error together with everything needed to explain it.
 #[derive(Clone, Debug)]
 pub struct Diagnostic {
-    pub message: String,
+    pub message: Box<str>,
     pub source: Rc<Source>,
     pub span: Span,
-    pub hint: Option<String>,
+    pub hint: Option<Box<str>>,
+    /// Text that probably corrects the program when it replaces the span.
+    pub fix: Option<Box<str>>,
     /// Innermost call first. Empty for errors found before running.
     pub trace: Vec<TraceEntry>,
+    /// More mistakes in the same program, in the order of the source.
+    pub others: Vec<Diagnostic>,
     /// The parser ran out of input, so a REPL should ask for another line.
     pub incomplete: bool,
 }
@@ -84,18 +91,41 @@ pub struct Diagnostic {
 impl Diagnostic {
     pub fn new(source: &Rc<Source>, span: Span, message: impl Into<String>) -> Self {
         Diagnostic {
-            message: message.into(),
+            message: message.into().into(),
             source: source.clone(),
             span,
             hint: None,
+            fix: None,
             trace: Vec::new(),
+            others: Vec::new(),
             incomplete: false,
         }
     }
 
+    /// Joins the mistakes of one program. `None` if there are none.
+    pub fn join(mut all: Vec<Diagnostic>) -> Option<Diagnostic> {
+        all.sort_by_key(|error| error.span.start);
+        all.dedup_by(|a, b| a.span == b.span && a.message == b.message);
+        let others = all.split_off(all.len().min(1));
+        let mut first = all.pop()?;
+        first.others = others;
+        Some(first)
+    }
+
+    /// This mistake, and then the others.
+    pub fn all(&self) -> impl Iterator<Item = &Diagnostic> {
+        std::iter::once(self).chain(&self.others)
+    }
+
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = Some(hint.into());
+        self.hint = Some(hint.into().into());
         self
+    }
+
+    /// Suggests other text in place of the span.
+    pub fn did_you_mean(mut self, better: &str) -> Self {
+        self.fix = Some(better.into());
+        self.with_hint(format!("did you mean `{better}`?"))
     }
 
     /// Renders the report, with ANSI colors when `color` is set.
@@ -140,6 +170,12 @@ impl Diagnostic {
             let _ = writeln!(out, "{pad} {} {hint}", paint("36", "= hint:"));
         }
         self.render_trace(&mut out);
+        for other in self.others.iter().take(MAX_SHOWN - 1) {
+            let _ = write!(out, "\n{}", other.render(color));
+        }
+        if let Some(more @ 1..) = (self.others.len() + 1).checked_sub(MAX_SHOWN) {
+            let _ = writeln!(out, "\nand {}", count(more, "more mistake"));
+        }
         out
     }
 

@@ -27,9 +27,22 @@ pub fn parse(source: &Rc<Source>) -> Parse<Program> {
     let start = parser.span();
     let mut stmts = Vec::new();
     parser.skip_semicolons();
+    let mut errors = Vec::new();
     while parser.peek() != &Tok::Eof {
-        stmts.push(parser.statement()?);
-        parser.end_statement()?;
+        let statement = parser.statement();
+        let result = statement.and_then(|stmt| parser.end_statement().map(|()| stmt));
+        match result {
+            Ok(stmt) => stmts.push(stmt),
+            // More input could fix this, so it is no mistake yet.
+            Err(error) if error.incomplete && errors.is_empty() => return Err(error),
+            Err(error) => {
+                errors.push(error);
+                parser.recover();
+            }
+        }
+    }
+    if let Some(error) = Diagnostic::join(errors) {
+        return Err(error);
     }
     let span = start.to(parser.span());
     let context = parser.functions.pop().unwrap_or_default();
@@ -48,13 +61,13 @@ struct FunctionContext {
     has_yield: bool,
 }
 
-/// A function up to its body.
 /// A part of `[x for x in xs if x > 0]`.
 enum Clause {
     For(Vec<Pattern>, Box<Expr>),
     If(Box<Expr>),
 }
 
+/// A function up to its body.
 struct Signature {
     name: Option<Ident>,
     params: Vec<Param>,
@@ -218,6 +231,29 @@ impl Parser<'_> {
             }
             Ok((items, p.advance().span))
         })
+    }
+
+    /// Continues after a mistake, at the next line that looks like the start of
+    /// a declaration because it isn't indented.
+    fn recover(&mut self) {
+        self.functions.truncate(1);
+        self.depth = 0;
+        self.ignore_newlines = false;
+        while self.peek() != &Tok::Eof {
+            self.advance();
+            let start = self.span().start as usize;
+            let starts_line = self.source.text[..start].ends_with('\n');
+            let declares = match self.peek() {
+                Tok::Keyword(keyword) => {
+                    use Keyword::{Enum, Fn, Import, Let, Struct, Test, Var};
+                    matches!(keyword, Enum | Fn | Import | Let | Struct | Test | Var)
+                }
+                _ => self.at_fast(),
+            };
+            if starts_line && declares {
+                return;
+            }
+        }
     }
 
     // --- Statements ---

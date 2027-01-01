@@ -164,3 +164,35 @@ fn fmt_rewrites_files() {
     assert_eq!(text, "let x = 1\n");
     assert_eq!(loquat(&["fmt", "-"], "f( 1 )").out, "f(1)\n");
 }
+
+#[test]
+fn check_writes_json() {
+    let wrong = "let total = 1\nprint(totl)\nfast fn f(n: int) -> int => m\n";
+    let run = loquat(&["check", "--json", "-"], wrong);
+    assert!(!run.ok && run.err.is_empty());
+    for part in [
+        "\"ok\": false",
+        "\"line\": 2, \"column\": 7, \"end_line\": 2, \"end_column\": 11",
+        "\"replacement\": \"total\"",
+        "`m` is not defined",
+    ] {
+        assert!(run.out.contains(part), "{part} is missing in {}", run.out);
+    }
+
+    let right = "fn half(n: int) -> float => n / 2\nfn show(n: int) { print(n) }\n";
+    let run = loquat(&["check", "--json", "-"], right);
+    assert!(run.ok);
+    assert!(run.out.contains("\"name\": \"half\""));
+    assert!(run.out.contains("\"machine_code\": true, \"reasons\": []"));
+    assert!(run.out.contains("\"machine_code\": false"));
+}
+
+#[test]
+fn run_writes_errors_as_json() {
+    let program = "fn f(n) => 1 // n\nprint(f(1))\nf(0)\n";
+    let run = loquat(&["run", "--json", "-"], program);
+    assert!(!run.ok);
+    assert_eq!(run.out, "1\n");
+    assert!(run.err.contains("\"message\": \"division by zero\""));
+    assert!(run.err.contains("\"function\": \"f\""));
+}
