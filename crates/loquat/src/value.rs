@@ -1,0 +1,189 @@
+//! Runtime values, and the objects that values can refer to.
+
+use std::rc::Rc;
+
+use crate::bytecode::Function;
+use crate::heap::Heap;
+use crate::map::Map;
+use crate::natives::Native;
+use crate::symbol::{Symbol, SymbolMap};
+
+/// The index of an object on the [`Heap`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ObjId(pub u32);
+
+/// A value that fits in a variable. Copying one never touches the heap.
+#[derive(Clone, Copy, Debug)]
+pub enum Value {
+    /// Marks a variable that has no value yet. Programs never see it.
+    Undef,
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Obj(ObjId),
+}
+
+impl Value {
+    #[inline]
+    pub fn is_truthy(self) -> bool {
+        !matches!(self, Value::Nil | Value::Bool(false))
+    }
+
+    #[inline]
+    pub fn is_undef(self) -> bool {
+        matches!(self, Value::Undef)
+    }
+}
+
+#[derive(Debug)]
+pub enum Obj {
+    /// An unused slot, linked to the next unused one.
+    Free(Option<u32>),
+    Str(Rc<str>),
+    List(Vec<Value>),
+    Map(Box<Map>),
+    Range(Range),
+    Closure {
+        function: Rc<Function>,
+        captures: Box<[Value]>,
+    },
+    Native(&'static Native),
+    /// A variable shared between closures.
+    Cell(Value),
+    Type(Box<Type>),
+    Instance {
+        ty: ObjId,
+        fields: Box<[Value]>,
+    },
+    /// A method together with the value it was taken from.
+    Bound {
+        receiver: Value,
+        method: Value,
+    },
+    Generator(Box<Generator>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Range {
+    pub start: i64,
+    /// The first integer after the range.
+    pub end: i64,
+}
+
+impl Range {
+    pub fn len(self) -> i64 {
+        self.end.saturating_sub(self.start).max(0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// A struct, an enum, or one variant of an enum.
+#[derive(Debug)]
+pub struct Type {
+    pub name: Rc<str>,
+    /// The enum that a variant belongs to.
+    pub parent: Option<ObjId>,
+    pub fields: Vec<Symbol>,
+    pub methods: SymbolMap<Method>,
+    /// The variants of an enum, by name.
+    pub variants: SymbolMap<Value>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Method {
+    pub closure: Value,
+    /// Whether the first parameter is `self`.
+    pub takes_self: bool,
+}
+
+#[derive(Debug)]
+pub struct Generator {
+    pub closure: ObjId,
+    pub state: GeneratorState,
+    /// The part of the value stack that belongs to the paused call.
+    pub stack: Vec<Value>,
+    pub ip: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeneratorState {
+    Paused,
+    Running,
+    Done,
+}
+
+/// The kind of a value, as far as built-in methods are concerned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Nil,
+    Bool,
+    Int,
+    Float,
+    Str,
+    List,
+    Map,
+    Range,
+    Function,
+    Type,
+    Instance,
+    Generator,
+}
+
+impl Kind {
+    pub const COUNT: usize = Kind::Generator as usize + 1;
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Nil => "nil",
+            Kind::Bool => "bool",
+            Kind::Int => "int",
+            Kind::Float => "float",
+            Kind::Str => "string",
+            Kind::List => "list",
+            Kind::Map => "map",
+            Kind::Range => "range",
+            Kind::Function => "function",
+            Kind::Type => "type",
+            Kind::Instance => "instance",
+            Kind::Generator => "generator",
+        }
+    }
+}
+
+impl Heap {
+    pub fn kind(&self, value: Value) -> Kind {
+        match value {
+            Value::Undef | Value::Nil => Kind::Nil,
+            Value::Bool(_) => Kind::Bool,
+            Value::Int(_) => Kind::Int,
+            Value::Float(_) => Kind::Float,
+            Value::Obj(id) => match self.get(id) {
+                Obj::Str(_) => Kind::Str,
+                Obj::List(_) => Kind::List,
+                Obj::Map(_) => Kind::Map,
+                Obj::Range(_) => Kind::Range,
+                Obj::Closure { .. } | Obj::Native(_) | Obj::Bound { .. } => Kind::Function,
+                Obj::Type(_) => Kind::Type,
+                Obj::Instance { .. } => Kind::Instance,
+                Obj::Generator(_) => Kind::Generator,
+                Obj::Cell(_) | Obj::Free(_) => Kind::Nil,
+            },
+        }
+    }
+
+    /// The name of a value's type, as `type(x)` reports it. Variants report
+    /// the enum they belong to.
+    pub fn type_name(&self, value: Value) -> Rc<str> {
+        if let Value::Obj(id) = value {
+            if let Obj::Instance { ty, .. } = self.get(id) {
+                let ty = self.ty(*ty);
+                return ty.parent.map_or(&ty.name, |p| &self.ty(p).name).clone();
+            }
+        }
+        self.kind(value).name().into()
+    }
+}
