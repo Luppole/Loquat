@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ast::Name;
+use crate::types::TypeId;
 
 /// The module that holds the standard library. Every module can see it.
 pub const BUILTINS: usize = 0;
@@ -24,6 +25,7 @@ pub struct Globals {
 pub struct Global {
     pub slot: u32,
     pub mutable: bool,
+    pub ty: TypeId,
     pub kind: GlobalKind,
 }
 
@@ -69,6 +71,7 @@ impl Globals {
         let global = Global {
             slot,
             mutable,
+            ty: TypeId::ANY,
             kind,
         };
         self.modules[module].insert(name.clone(), global);

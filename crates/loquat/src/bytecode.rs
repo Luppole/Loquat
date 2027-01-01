@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::ast::BinOp;
 use crate::diagnostic::{Source, Span};
 use crate::symbol::{Symbol, Symbols};
+use crate::types::TypeId;
 use crate::value::Value;
 
 /// One instruction. "Pushes" and "pops" refer to the value stack.
@@ -120,6 +121,21 @@ pub enum Op {
         slot: u16,
         target: u32,
     },
+
+    /// Checks that a parameter has its type. Turns an int into a float where a
+    /// float is wanted.
+    CheckParam {
+        slot: u8,
+        ty: TypeId,
+        name: Symbol,
+    },
+    /// The same for the top value, which is about to go into a variable.
+    CheckValue {
+        ty: TypeId,
+        name: Symbol,
+    },
+    /// The same for the top value, which is about to be returned.
+    CheckResult(TypeId),
 
     List(u32),
     Map(u32),
@@ -270,6 +286,7 @@ pub struct VariantTemplate {
     pub name: Rc<str>,
     pub symbol: Symbol,
     pub fields: Vec<Symbol>,
+    pub field_types: Vec<TypeId>,
     /// The global that programs use: a constructor, or a value if the variant
     /// has no fields.
     pub value_global: u32,

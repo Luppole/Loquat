@@ -1,0 +1,2 @@
+var n: float = 1
+n = "text"   # error: `n` must be a float, found a string

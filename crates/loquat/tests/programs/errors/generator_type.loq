@@ -1,0 +1,1 @@
+fn f() -> int { yield 1 }   # error: the result of a generator has no type

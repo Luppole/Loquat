@@ -8,6 +8,7 @@ use crate::list::List;
 use crate::map::Map;
 use crate::natives::Native;
 use crate::symbol::{Symbol, SymbolMap};
+use crate::types::TypeId;
 
 /// The index of an object on the [`Heap`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -150,6 +151,10 @@ pub struct Type {
     /// The enum that a variant belongs to.
     pub parent: Option<ObjId>,
     pub fields: Vec<Symbol>,
+    /// The type of each field, or nothing if all of them can hold anything.
+    pub field_types: Vec<TypeId>,
+    /// The global that patterns and annotations know the type by.
+    pub global: u32,
     pub methods: SymbolMap<Method>,
     /// The variants of an enum, by name.
     pub variants: SymbolMap<Value>,
@@ -179,7 +184,7 @@ pub enum GeneratorState {
 }
 
 /// The kind of a value, as far as built-in methods are concerned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Nil,
     Bool,

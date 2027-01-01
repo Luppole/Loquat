@@ -1,0 +1,1 @@
+fn f(x: double) => x   # error: there is no type `double`

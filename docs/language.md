@@ -15,6 +15,7 @@ any of them into the playground to try it.
 - [Structs](#structs)
 - [Enums and match](#enums-and-match)
 - [Patterns](#patterns)
+- [Types](#types)
 - [Generators](#generators)
 - [Errors](#errors)
 - [Modules](#modules)
@@ -322,6 +323,42 @@ print(x, y, others, name, years)   # prints: 1 2 [3, 4] Noa 30
 let ages = {Dan: 41, Noa: 30}
 print(ages.entries().map(fn([who, age]) => "{who}: {age}"))   # prints: ["Dan: 41", "Noa: 30"]
 ```
+
+## Types
+
+Types are optional. Write them after a colon, and the type of a result after `->`.
+
+```loq
+struct Body(mass: float, name: string?)
+
+fn mean(xs: [float]) -> float => sum(xs) / len(xs)
+
+print(mean([1, 2, 6]))   # prints: 3.0
+print(Body(5, nil))   # prints: Body(mass: 5.0, name: nil)
+let steps: [int] = []
+steps.push(4)
+```
+
+| Type | Values |
+|---|---|
+| `int`, `float`, `bool`, `string` | as the name says |
+| `[float]`, `[[int]]` | a list whose items all have the type |
+| `Body`, `Shape` | a struct or an enum |
+| `string?` | a string or `nil` |
+| `list`, `map`, `range`, `function`, `nil` | any value of that kind |
+| `any` | everything, as without a type |
+
+A variable with a type only ever holds values of that type. An int turns into a
+float where a float is wanted. Anything else is an error.
+
+```loq
+fn half(n: float) -> float => n / 2
+print(half(3))   # prints: 1.5
+print(try { half("x") } catch e { e.message })   # prints: `n` must be a float, found a string
+```
+
+A list that was used as `[float]` stays a list of floats. Ints in it become
+floats, and putting in anything else is an error. A copy is free again.
 
 ## Generators
 

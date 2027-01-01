@@ -18,6 +18,7 @@ use crate::globals::{Global, GlobalKind, Globals, TypeInfo, BUILTINS};
 use crate::heap::Heap;
 use crate::lexer::Keyword;
 use crate::symbol::{Symbol, Symbols};
+use crate::types::{better_name, kind_named, Ty, TypeId};
 use crate::value::Value;
 
 type Compile<T> = Result<T, Diagnostic>;
@@ -87,6 +88,7 @@ struct Local {
     slot: u32,
     mutable: bool,
     is_cell: bool,
+    ty: TypeId,
 }
 
 struct Capture {
@@ -94,6 +96,7 @@ struct Capture {
     from: CaptureFrom,
     mutable: bool,
     is_cell: bool,
+    ty: TypeId,
 }
 
 struct Loop {
@@ -115,6 +118,8 @@ struct FunctionState {
     /// How many temporaries are on the stack.
     height: u32,
     try_depth: usize,
+    /// The type of the result.
+    returns: TypeId,
     code: Vec<Op>,
     spans: Vec<Span>,
     constants: Vec<Value>,
@@ -137,6 +142,7 @@ impl FunctionState {
             max_slot: 0,
             height: 0,
             try_depth: 0,
+            returns: TypeId::ANY,
             code: Vec::new(),
             spans: Vec::new(),
             constants: Vec::new(),
@@ -147,17 +153,26 @@ impl FunctionState {
     }
 }
 
+fn named(info: &TypeInfo) -> Ty {
+    Ty::Named {
+        global: info.type_global,
+        name: info.name.clone(),
+    }
+}
+
 /// Where a name leads to.
 enum Place {
     Local {
         slot: u32,
         is_cell: bool,
         mutable: bool,
+        ty: TypeId,
     },
     Capture {
         index: u32,
         is_cell: bool,
         mutable: bool,
+        ty: TypeId,
     },
     Global(Global),
 }
@@ -284,25 +299,41 @@ impl Compiler<'_> {
     }
 
     fn add_local(&mut self, name: &Name, mutable: bool, is_cell: bool, span: Span) -> Compile<u32> {
+        self.add_typed_local(name, TypeId::ANY, mutable, is_cell, span)
+    }
+
+    fn add_typed_local(
+        &mut self,
+        name: &Name,
+        ty: TypeId,
+        mutable: bool,
+        is_cell: bool,
+        span: Span,
+    ) -> Compile<u32> {
         let slot = self.new_slots(1, span)?;
         self.f().locals.push(Local {
             name: name.clone(),
             slot,
             mutable,
             is_cell,
+            ty,
         });
         Ok(slot)
     }
 
     /// Creates a variable from the value on top of the stack.
     fn bind(&mut self, name: &Name, mutable: bool, span: Span) -> Compile<()> {
+        self.bind_typed(name, TypeId::ANY, mutable, span)
+    }
+
+    fn bind_typed(&mut self, name: &Name, ty: TypeId, mutable: bool, span: Span) -> Compile<()> {
         if self.at_top_level() {
             let global = self.globals.modules[self.module][name].slot;
             self.emit(Op::SetGlobal(global), span);
             return Ok(());
         }
         let is_cell = mutable && self.f().inner_names.contains(name);
-        let slot = self.add_local(name, mutable, is_cell, span)?;
+        let slot = self.add_typed_local(name, ty, mutable, is_cell, span)?;
         let op = if is_cell {
             Op::NewCell(slot)
         } else {
@@ -324,6 +355,7 @@ impl Compiler<'_> {
                 slot: local.slot,
                 is_cell: local.is_cell,
                 mutable: local.mutable,
+                ty: local.ty,
             });
         }
         if let Some(index) = self.capture(current, name) {
@@ -332,6 +364,7 @@ impl Compiler<'_> {
                 index,
                 is_cell: capture.is_cell,
                 mutable: capture.mutable,
+                ty: capture.ty,
             });
         }
         let global = self.globals.lookup(self.module, name)?;
@@ -360,6 +393,7 @@ impl Compiler<'_> {
                 from: CaptureFrom::Local(local.slot),
                 mutable: local.mutable,
                 is_cell: local.is_cell,
+                ty: local.ty,
             }
         } else {
             let index = self.capture(outer, name)?;
@@ -369,6 +403,7 @@ impl Compiler<'_> {
                 from: CaptureFrom::Capture(index),
                 mutable: outer.mutable,
                 is_cell: outer.is_cell,
+                ty: outer.ty,
             }
         };
         let captures = &mut self.functions[function].captures;
@@ -435,22 +470,26 @@ impl Compiler<'_> {
                 error.with_hint(format!("declare it first with `var {name} = ...`"))
             });
         };
-        let (op, mutable) = match place {
+        let (op, mutable, ty) = match place {
             Place::Local {
                 slot,
                 is_cell,
                 mutable,
+                ty,
             } => match is_cell {
-                true => (Op::SetCell(slot), mutable),
-                false => (Op::SetLocal(slot), mutable),
+                true => (Op::SetCell(slot), mutable, ty),
+                false => (Op::SetLocal(slot), mutable, ty),
             },
-            Place::Capture { index, mutable, .. } => (Op::SetCaptureCell(index), mutable),
-            Place::Global(global) => (Op::SetGlobal(global.slot), global.mutable),
+            Place::Capture {
+                index, mutable, ty, ..
+            } => (Op::SetCaptureCell(index), mutable, ty),
+            Place::Global(global) => (Op::SetGlobal(global.slot), global.mutable, global.ty),
         };
         if !mutable {
             let error = self.error(span, format!("`{name}` cannot be assigned to again"));
             return Err(error.with_hint(format!("declare it with `var {name}` to allow changes")));
         }
+        self.check_value(name, ty, span);
         self.emit(op, span);
         Ok(())
     }
@@ -461,6 +500,7 @@ impl Compiler<'_> {
     /// are declared further down.
     fn declare_globals(&mut self, body: &Block, allow_redeclaration: bool) -> Compile<()> {
         let mut seen: HashSet<Name> = HashSet::new();
+        let mut typed = Vec::new();
         for stmt in &body.stmts {
             let mut names: Vec<(Name, Span, bool, GlobalKind)> = Vec::new();
             match &stmt.kind {
@@ -485,12 +525,27 @@ impl Compiler<'_> {
                 StmtKind::Type(decl) => names = self.type_globals(decl),
                 _ => {}
             }
+            let ty = match &stmt.kind {
+                StmtKind::Let { ty, .. } => ty.as_ref(),
+                _ => None,
+            };
+            if let Some(ty) = ty {
+                typed.push((ty, names.iter().map(|n| n.0.clone()).collect::<Vec<_>>()));
+            }
             for (name, span, mutable, kind) in names {
                 if !seen.insert(name.clone()) && !allow_redeclaration {
                     let message = format!("`{name}` is declared twice in this file");
                     return Err(self.error(span, message));
                 }
                 self.globals.define(self.module, &name, mutable, kind);
+            }
+        }
+        // All types are known now.
+        for (ty, names) in typed {
+            let ty = self.resolve_type(Some(ty))?;
+            if let [name] = names.as_slice() {
+                let global = self.globals.modules[self.module].get_mut(name);
+                global.into_iter().for_each(|global| global.ty = ty);
             }
         }
         Ok(())
@@ -576,11 +631,18 @@ impl Compiler<'_> {
         for variant in &decl.variants {
             let (value_global, info) = self.own_global(&variant.name.name);
             let Some(info) = info else { continue };
+            let mut field_types = Vec::new();
+            if variant.fields.iter().any(|f| f.ty.is_some()) {
+                for field in &variant.fields {
+                    field_types.push(self.resolve_type(field.ty.as_ref())?);
+                }
+            }
             let fields = variant.fields.iter();
             let fields = fields.map(|f| self.symbols.intern(&f.ident.name));
             variants.push(VariantTemplate {
                 name: variant.name.name.clone(),
                 fields: fields.collect(),
+                field_types,
                 symbol: self.symbols.intern(&variant.name.name),
                 value_global,
                 type_global: info.type_global,
@@ -663,9 +725,9 @@ impl Compiler<'_> {
             StmtKind::Let {
                 pattern,
                 mutable,
+                ty,
                 value,
-                ..
-            } => self.let_statement(pattern, *mutable, value),
+            } => self.let_statement(pattern, *mutable, ty.as_ref(), value),
             StmtKind::Fn(_) if self.at_top_level() => Ok(()),
             StmtKind::Fn(decl) => {
                 let Some(ident) = &decl.name else {
@@ -677,6 +739,7 @@ impl Compiler<'_> {
                         slot,
                         is_cell: true,
                         mutable: false,
+                        ..
                     }) if self.f().inner_names.contains(&ident.name) => {
                         self.emit(Op::SetCell(slot), span);
                         Ok(())
@@ -705,7 +768,85 @@ impl Compiler<'_> {
         }
     }
 
-    fn let_statement(&mut self, pattern: &Pattern, mutable: bool, value: &Expr) -> Compile<()> {
+    /// The type that an annotation stands for. Without one, anything goes.
+    fn resolve_type(&mut self, ty: Option<&TypeExpr>) -> Compile<TypeId> {
+        let Some(ty) = ty else {
+            return Ok(TypeId::ANY);
+        };
+        let resolved = match &ty.kind {
+            TypeExprKind::List(item) => Ty::List(self.resolve_type(Some(item))?),
+            TypeExprKind::Optional(inner) => Ty::Optional(self.resolve_type(Some(inner))?),
+            TypeExprKind::Name(path) => self.named_type(path)?,
+        };
+        let id = self.heap.types.add(resolved);
+        id.ok_or_else(|| self.error(ty.span, "this program has too many types"))
+    }
+
+    fn named_type(&mut self, path: &TypePath) -> Compile<Ty> {
+        let name = &path.name;
+        if let Some(module) = &path.module {
+            let receiver = Expr {
+                kind: ExprKind::Ident(module.name.clone()),
+                span: module.span,
+            };
+            return match self.module_member(&receiver, name)? {
+                Some(Global {
+                    kind: GlobalKind::Type(info),
+                    ..
+                }) => Ok(named(&info)),
+                Some(_) => Err(self.error(name.span, format!("`{}` is not a type", name.name))),
+                None => Err(self.undefined(&module.name, module.span)),
+            };
+        }
+        if let Some(kind) = kind_named(&name.name) {
+            return Ok(Ty::Kind(kind));
+        }
+        if &*name.name == "any" {
+            return Ok(Ty::Any);
+        }
+        if let Some(global) = self.globals.lookup(self.module, &name.name) {
+            if let GlobalKind::Type(info) = &global.kind {
+                return Ok(named(info));
+            }
+        }
+        let error = self.error(name.span, format!("there is no type `{}`", name.name));
+        let types = self.globals.modules[self.module].iter();
+        let types = types.filter(|(_, global)| matches!(global.kind, GlobalKind::Type(_)));
+        let known = types.map(|(name, _)| &**name);
+        let better = better_name(&name.name).or_else(|| suggest(&name.name, known));
+        Err(match better {
+            Some("list") => error.with_hint("write a list of floats as `[float]`"),
+            Some(better) => error.with_hint(format!("did you mean `{better}`?")),
+            None => error.with_hint("types start with a capital letter, except `int`, `float`, `bool`, `string`, `map`, `any` and lists such as `[float]`"),
+        })
+    }
+
+    /// Checks the top value before it goes into a variable with a type.
+    fn check_value(&mut self, name: &Name, ty: TypeId, span: Span) {
+        if ty != TypeId::ANY {
+            let name = self.symbols.intern(name);
+            self.emit(Op::CheckValue { ty, name }, span);
+        }
+    }
+
+    fn let_statement(
+        &mut self,
+        pattern: &Pattern,
+        mutable: bool,
+        ty: Option<&TypeExpr>,
+        value: &Expr,
+    ) -> Compile<()> {
+        if ty.is_some() {
+            let ty = self.resolve_type(ty)?;
+            self.expr(value, Use::Value)?;
+            let PatternKind::Bind(name) = &pattern.kind else {
+                let what = "the value".into();
+                self.check_value(&what, ty, value.span);
+                return self.bind_pattern(pattern, mutable);
+            };
+            self.check_value(name, ty, value.span);
+            return self.bind_typed(name, ty, mutable, pattern.span);
+        }
         if let (PatternKind::Bind(name), ExprKind::Lambda(decl)) = (&pattern.kind, &value.kind) {
             // Let a local lambda call itself.
             if !self.at_top_level() && !mutable && self.f().inner_names.contains(name) {
@@ -789,9 +930,17 @@ impl Compiler<'_> {
         if decl.params.len() > usize::from(u8::MAX) {
             return Err(self.error(decl.span, "this function has too many parameters"));
         }
+        let mut types = Vec::new();
         for param in &decl.params {
             self.add_local(&param.ident.name, false, false, param.ident.span)?;
+            types.push(self.resolve_type(param.ty.as_ref())?);
         }
+        let returns = self.resolve_type(decl.returns.as_ref())?;
+        if decl.is_generator && decl.returns.is_some() {
+            let error = self.error(decl.span, "the result of a generator has no type");
+            return Err(error.with_hint("leave out the `->` and the type after it"));
+        }
+        self.f().returns = returns;
         for (i, param) in decl.params.iter().enumerate() {
             if let Some(default) = &param.default {
                 let slot = i as u16;
@@ -799,6 +948,14 @@ impl Compiler<'_> {
                 self.expr(default, Use::Value)?;
                 self.emit(Op::SetLocal(u32::from(slot)), param.ident.span);
                 self.patch(passed);
+            }
+            if types[i] != TypeId::ANY {
+                let check = Op::CheckParam {
+                    slot: i as u8,
+                    ty: types[i],
+                    name: self.symbols.intern(&param.ident.name),
+                };
+                self.emit(check, param.ident.span);
             }
         }
         for (i, param) in decl.params.iter().enumerate() {
@@ -817,10 +974,18 @@ impl Compiler<'_> {
         } else {
             self.block(&decl.body, Use::Tail)?;
         }
-        self.emit(Op::Return, end);
+        self.emit_return(end);
         let captures = self.f().captures.iter().map(|c| c.from).collect();
         let function = self.finish_function(required_params(&decl.params), decl.params.len());
         Ok((function, captures))
+    }
+
+    fn emit_return(&mut self, span: Span) {
+        let returns = self.f().returns;
+        if returns != TypeId::ANY {
+            self.emit(Op::CheckResult(returns), span);
+        }
+        self.emit(Op::Return, span);
     }
 
     fn finish_function(&mut self, required: usize, params: usize) -> Rc<Function> {
@@ -1084,7 +1249,7 @@ impl Compiler<'_> {
                         self.emit(Op::Nil, span);
                     }
                 }
-                self.emit(Op::Return, span);
+                self.emit_return(span);
                 return Ok(wanted);
             }
             ExprKind::Yield(value) => {
@@ -1246,7 +1411,8 @@ impl Compiler<'_> {
 
     fn emit_call(&mut self, args: usize, usage: Use, span: Span) -> Compile<()> {
         self.check_arg_count(args, span)?;
-        let op = if usage == Use::Tail {
+        // The result of this function still has to be checked after the call.
+        let op = if usage == Use::Tail && self.f().returns == TypeId::ANY {
             Op::TailCall(args as u32)
         } else {
             Op::Call(args as u32)
@@ -1346,6 +1512,7 @@ impl Compiler<'_> {
                         slot,
                         is_cell: false,
                         mutable: true,
+                        ty: TypeId::ANY | TypeId::INT | TypeId::FLOAT,
                     }),
                 ) = (step, self.resolve(name))
                 {
@@ -1360,6 +1527,7 @@ impl Compiler<'_> {
                         slot,
                         is_cell: false,
                         mutable: true,
+                        ty: TypeId::ANY,
                     }),
                 ) = (op, self.plain_local(value), self.resolve(name))
                 {
@@ -1461,6 +1629,7 @@ impl Compiler<'_> {
                     slot,
                     is_cell: false,
                     mutable: false,
+                    ..
                 }) => Some(slot),
                 _ => None,
             },
@@ -1846,6 +2015,9 @@ fn stack_effect(op: Op) -> i32 {
         | Op::SkipIfLocals { .. }
         | Op::SkipIfInt { .. }
         | Op::Type(_)
+        | Op::CheckParam { .. }
+        | Op::CheckValue { .. }
+        | Op::CheckResult(_)
         | Op::NoMatch(_) => 0,
     }
 }
