@@ -16,5 +16,6 @@ pub mod natives;
 pub mod parser;
 pub mod symbol;
 pub mod value;
+pub mod vm;
 
 pub use host::Host;
