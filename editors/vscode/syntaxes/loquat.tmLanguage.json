@@ -1,0 +1,89 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Loquat",
+  "scopeName": "source.loquat",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comment" },
+        { "include": "#string" },
+        { "include": "#block" },
+        { "include": "#declaration" },
+        { "include": "#keyword" },
+        { "include": "#number" },
+        { "include": "#name" },
+        { "include": "#operator" }
+      ]
+    },
+    "comment": { "name": "comment.line.number-sign.loquat", "match": "#.*$" },
+    "block": {
+      "begin": "\\{",
+      "end": "\\}",
+      "beginCaptures": { "0": { "name": "punctuation.section.braces.begin.loquat" } },
+      "endCaptures": { "0": { "name": "punctuation.section.braces.end.loquat" } },
+      "patterns": [{ "include": "#code" }]
+    },
+    "string": {
+      "name": "string.quoted.double.loquat",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.loquat", "match": "\\\\(u\\{[0-9a-fA-F]+\\}|.)" },
+        {
+          "name": "meta.embedded.expression.loquat",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.loquat" } },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.loquat" } },
+          "patterns": [{ "include": "#code" }]
+        }
+      ]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "storage.type.function.loquat" },
+            "2": { "name": "entity.name.function.loquat" }
+          }
+        },
+        {
+          "match": "\\b(struct|enum)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "storage.type.loquat" },
+            "2": { "name": "entity.name.type.loquat" }
+          }
+        }
+      ]
+    },
+    "keyword": {
+      "patterns": [
+        {
+          "name": "keyword.control.loquat",
+          "match": "\\b(as|assert|break|catch|continue|else|for|if|import|match|return|test|throw|try|while|yield)\\b"
+        },
+        { "name": "keyword.operator.word.loquat", "match": "\\b(and|in|not|or)\\b" },
+        { "name": "storage.type.loquat", "match": "\\b(enum|fn|let|struct|var)\\b" },
+        { "name": "constant.language.loquat", "match": "\\b(true|false|nil)\\b" },
+        { "name": "variable.language.self.loquat", "match": "\\bself\\b" }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.loquat",
+      "match": "\\b(0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9_]+)?)\\b"
+    },
+    "name": {
+      "patterns": [
+        { "name": "entity.name.type.loquat", "match": "\\b\\p{Lu}[\\p{L}\\p{N}_]*" },
+        { "name": "entity.name.function.loquat", "match": "[\\p{L}_][\\p{L}\\p{N}_]*(?=\\()" },
+        { "name": "variable.other.loquat", "match": "[\\p{L}_][\\p{L}\\p{N}_]*" }
+      ]
+    },
+    "operator": {
+      "name": "keyword.operator.loquat",
+      "match": "\\|>|=>|\\.\\.=?|\\*\\*=?|//=?|[-+*/%=!<>]=?|\\|"
+    }
+  }
+}

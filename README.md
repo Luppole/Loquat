@@ -78,6 +78,7 @@ cargo run --release -- examples/maze.loq
 
 - [Language guide](docs/language.md): the whole language on one page
 - [Standard library](docs/library.md): every function, with examples
+- [VS Code extension](editors/vscode): syntax highlighting
 - [Examples](examples): a maze solver, a calculator, the Game of Life, the Mandelbrot set and a Brainfuck interpreter
 
 The code in both documents runs as part of the tests, so it works as shown.

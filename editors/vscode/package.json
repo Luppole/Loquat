@@ -1,0 +1,29 @@
+{
+  "name": "loquat",
+  "displayName": "Loquat",
+  "description": "Syntax highlighting for the Loquat programming language",
+  "version": "0.1.0",
+  "publisher": "luppole",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/Luppole/Loquat" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "loquat",
+        "aliases": ["Loquat"],
+        "extensions": [".loq"],
+        "firstLine": "^#!.*\\bloquat\\b",
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "loquat",
+        "scopeName": "source.loquat",
+        "path": "./syntaxes/loquat.tmLanguage.json"
+      }
+    ]
+  }
+}
