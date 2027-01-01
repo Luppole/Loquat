@@ -12,18 +12,17 @@ use crate::ast::BinOp;
 use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
 use crate::context::{with_article, Context};
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
-use crate::ir::Code;
+use crate::ir::{Code, FuncId};
 use crate::list::List;
+use crate::machine::{Failure, Machine, Runtime};
 use crate::map::Map;
 use crate::natives::{self, Native, NATIVES};
 use crate::symbol::Symbol;
 use crate::types::TypeId;
 use crate::value::*;
 
-const OVERFLOW: &str = "integer overflow: the result does not fit in 64 bits";
+pub const OVERFLOW: &str = "integer overflow: the result does not fit in 64 bits";
 const MAX_FRAMES: usize = 50_000;
-/// The longest string or list that `*` may create.
-const MAX_REPEAT: usize = 1 << 28;
 
 pub struct Vm {
     pub cx: Context,
@@ -40,6 +39,9 @@ pub struct Vm {
     pub error_type: Option<ObjId>,
     operators: Operators,
     next_symbol: Symbol,
+    machine: Option<Box<dyn Machine>>,
+    /// The calls in machine code that led to the last error.
+    native_trace: Vec<TraceEntry>,
 }
 
 struct Operators {
@@ -146,7 +148,70 @@ impl Vm {
             error_type: None,
             operators,
             next_symbol,
+            machine: None,
+            native_trace: Vec::new(),
         }
+    }
+
+    pub fn set_machine(&mut self, machine: Box<dyn Machine>) {
+        self.machine = Some(machine);
+    }
+
+    /// Calls a function as machine code, with the arguments from stack index
+    /// `first` on. Returns `None` if the bytecode has to run instead.
+    #[inline(never)]
+    fn call_machine(&mut self, id: FuncId, first: usize, ret: usize) -> Step<Option<bool>> {
+        let Some(mut machine) = self.machine.take() else {
+            return Ok(None);
+        };
+        let result = self.run_machine(&mut *machine, id, first);
+        self.machine = Some(machine);
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        match result {
+            Ok(value) => {
+                self.stack.truncate(ret);
+                self.push(value);
+                Ok(Some(false))
+            }
+            Err(failure) => {
+                let trace = failure.trace.iter().filter_map(|&(id, span)| {
+                    let function = self.code.functions[id as usize].as_ref()?;
+                    Some(TraceEntry {
+                        function: function.name.to_string(),
+                        source: function.source.clone(),
+                        span,
+                    })
+                });
+                self.native_trace = trace.collect();
+                Err(failure.message.into())
+            }
+        }
+    }
+
+    fn run_machine(
+        &mut self,
+        machine: &mut dyn Machine,
+        id: FuncId,
+        first: usize,
+    ) -> Option<Result<Value, Failure>> {
+        let function = self.code.functions[id as usize].clone()?;
+        if self.stack.len() - first != function.params {
+            return None;
+        }
+        for (i, &ty) in function.vars[..function.params].iter().enumerate() {
+            // The bytecode reports the mistake.
+            self.stack[first + i] = self.cx.conform(self.stack[first + i], ty).ok()?;
+        }
+        let mut args = [Value::Nil; 8];
+        let values = &self.stack[first..];
+        if let Some(few) = args.get_mut(..values.len()) {
+            few.copy_from_slice(values);
+            return Some(machine.call(&mut Runtime { vm: self }, id, &args[..function.params]));
+        }
+        let args = values.to_vec();
+        Some(machine.call(&mut Runtime { vm: self }, id, &args))
     }
 
     /// Runs a function without parameters, and returns its result.
@@ -200,6 +265,7 @@ impl Vm {
         let Some((index, handler)) = found else {
             return Err(self.report(error));
         };
+        self.native_trace.clear();
         for frame in self.frames.drain(index + 1..) {
             if let Some(Resumed { generator, .. }) = frame.resumed {
                 if let Obj::Generator(generator) = self.cx.heap.get_mut(generator) {
@@ -216,20 +282,16 @@ impl Vm {
         Ok(())
     }
 
-    fn report(&self, error: Value) -> Diagnostic {
-        let trace: Vec<TraceEntry> = self
-            .frames
-            .iter()
-            .rev()
-            .filter_map(|frame| {
-                let function = frame.function.as_ref()?;
-                Some(TraceEntry {
-                    function: function.name.to_string(),
-                    source: function.source.clone(),
-                    span: function.spans[frame.ip.saturating_sub(1)],
-                })
+    fn report(&mut self, error: Value) -> Diagnostic {
+        let mut trace = std::mem::take(&mut self.native_trace);
+        trace.extend(self.frames.iter().rev().filter_map(|frame| {
+            let function = frame.function.as_ref()?;
+            Some(TraceEntry {
+                function: function.name.to_string(),
+                source: function.source.clone(),
+                span: function.spans[frame.ip.saturating_sub(1)],
             })
-            .collect();
+        }));
         let mut message = None;
         if let Value::Obj(id) = error {
             if let Obj::Instance { ty, fields } = self.cx.heap.get(id) {
@@ -521,7 +583,7 @@ impl Vm {
                     arithmetic!(floor_div, |a: f64, b: f64| (a / b).floor(), BinOp::FloorDiv)
                 }
                 Op::Rem => arithmetic!(floor_rem, float_rem, BinOp::Rem),
-                Op::Pow => arithmetic!(int_pow, f64::powf, BinOp::Pow),
+                Op::Pow => arithmetic!(int_pow, float_pow, BinOp::Pow),
                 Op::AddInt(n) | Op::SubInt(n) => {
                     let is_add = matches!(op, Op::AddInt(_));
                     let n = i64::from(n);
@@ -1094,6 +1156,11 @@ impl Vm {
         match self.cx.heap.get(id) {
             Obj::Closure { function, .. } => {
                 let function = function.clone();
+                if let (Some(id), true) = (function.native.get(), self.machine.is_some()) {
+                    if let Some(entered) = self.call_machine(id, first, ret)? {
+                        return Ok(entered);
+                    }
+                }
                 if args < function.required as usize || args > function.params as usize {
                     return Err(arity_message(
                         &function.name,
@@ -1151,6 +1218,9 @@ impl Vm {
                 }
                 let fields = self.stack[first..].into();
                 let instance = self.cx.heap.alloc(Obj::Instance { ty: id, fields });
+                if let (true, Value::Obj(id)) = (typed, instance) {
+                    self.cx.heap.set_address(id);
+                }
                 self.stack.truncate(ret);
                 self.push(instance);
                 Ok(false)
@@ -1551,26 +1621,17 @@ impl Vm {
     }
 
     fn slice(&mut self, target: Value, range: Range) -> Step<Value> {
-        let bounds = |len: usize| {
-            let clamp = |i: i64| {
-                let i = if i < 0 { i + len as i64 } else { i };
-                i.clamp(0, len as i64) as usize
-            };
-            let start = clamp(range.start);
-            (start, clamp(range.end).max(start))
-        };
+        let bounds = |len: usize| natives::slice_bounds(range.start, range.end, len);
         if let Some(items) = self.cx.heap.as_list(target) {
-            let (start, end) = bounds(items.len());
-            let items = items.slice(start..end);
+            let items = items.slice(bounds(items.len()));
             return Ok(self.cx.heap.alloc(Obj::List(items)));
         }
         if let Some(text) = self.cx.heap.as_str(target) {
             let part: String = if text.is_ascii() {
-                let (start, end) = bounds(text.len());
-                text[start..end].into()
+                text[bounds(text.len())].into()
             } else {
-                let (start, end) = bounds(text.chars().count());
-                text.chars().skip(start).take(end - start).collect()
+                let range = bounds(text.chars().count());
+                text.chars().skip(range.start).take(range.len()).collect()
             };
             return Ok(self.cx.heap.alloc_str(part));
         }
@@ -1655,7 +1716,7 @@ impl Vm {
                 BinOp::Div => x / y,
                 BinOp::FloorDiv => (x / y).floor(),
                 BinOp::Rem => float_rem(x, y),
-                _ => x.powf(y),
+                _ => float_pow(x, y),
             };
             self.replace2(Value::float(result));
             return Ok(false);
@@ -1718,14 +1779,15 @@ impl Vm {
     fn repeat(&mut self, a: Value, b: Value) -> Step<Option<Value>> {
         let (content, times) = match (a, b) {
             (content @ Value::Obj(_), Value::Int(n)) | (Value::Int(n), content @ Value::Obj(_)) => {
-                (content, n.max(0) as usize)
+                (content, n)
             }
             _ => return Ok(None),
         };
         let heap = &mut self.cx.heap;
-        let fits = |len: usize| len.checked_mul(times).is_some_and(|n| n <= MAX_REPEAT);
         if let Some(text) = heap.as_str(content) {
-            if !fits(text.len()) {
+            let times = times.max(0) as usize;
+            let len = text.len().checked_mul(times);
+            if len.is_none_or(|len| len > natives::MAX_REPEAT) {
                 return Err("this string is too long".into());
             }
             let text = text.repeat(times);
@@ -1734,10 +1796,7 @@ impl Vm {
         let Some(items) = heap.as_list(content) else {
             return Ok(None);
         };
-        if !fits(items.len()) {
-            return Err("this list is too long".into());
-        }
-        let items = items.repeat(times);
+        let items = natives::repeat_list(items, times)?;
         Ok(Some(heap.alloc(Obj::List(items))))
     }
 
@@ -1862,7 +1921,7 @@ fn floor_rem(a: i64, b: i64) -> Option<i64> {
     })
 }
 
-fn float_rem(a: f64, b: f64) -> f64 {
+pub fn float_rem(a: f64, b: f64) -> f64 {
     let rem = a % b;
     if rem != 0.0 && (rem < 0.0) != (b < 0.0) {
         rem + b
@@ -1871,6 +1930,15 @@ fn float_rem(a: f64, b: f64) -> f64 {
     }
 }
 
-fn int_pow(a: i64, b: i64) -> Option<i64> {
+/// Squares are so common that they are worth a shortcut.
+pub fn float_pow(a: f64, b: f64) -> f64 {
+    if b == 2.0 {
+        a * a
+    } else {
+        a.powf(b)
+    }
+}
+
+pub fn int_pow(a: i64, b: i64) -> Option<i64> {
     a.checked_pow(u32::try_from(b).ok()?)
 }

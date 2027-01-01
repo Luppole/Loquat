@@ -11,6 +11,7 @@ use crate::diagnostic::{Diagnostic, Source};
 use crate::globals::{GlobalKind, Globals, BUILTINS};
 use crate::heap::HeapStats;
 use crate::host::Host;
+use crate::machine::Machine;
 use crate::natives::NATIVES;
 use crate::parser::parse;
 use crate::value::{Obj, Value};
@@ -82,6 +83,11 @@ impl Engine {
             engine.vm.error_type = Some(id);
         }
         engine
+    }
+
+    /// Lets functions with types run as machine code from now on.
+    pub fn set_machine(&mut self, machine: Box<dyn Machine>) {
+        self.vm.set_machine(machine);
     }
 
     /// Runs a program, and returns the value of its last expression.

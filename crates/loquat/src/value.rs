@@ -88,6 +88,10 @@ impl Value {
         }
     }
 
+    pub fn same_object(self, other: Value) -> bool {
+        matches!((self, other), (Value::Obj(a), Value::Obj(b)) if a == b)
+    }
+
     #[inline]
     pub fn is_truthy(self) -> bool {
         !matches!(self, Value::Nil | Value::False)

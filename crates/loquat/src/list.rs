@@ -6,6 +6,8 @@
 // Some code below is the same for numbers and for values, which need no conversion.
 #![allow(clippy::box_collection, clippy::useless_conversion)]
 
+use std::cmp::Ordering;
+
 use crate::types::TypeId;
 use crate::value::Value;
 
@@ -188,6 +190,44 @@ impl List {
             }
         }
         self.item_type = Some(ty);
+    }
+
+    /// The address of the vector with the items. It stays the same for as long
+    /// as the list has its type.
+    pub fn address(&mut self) -> usize {
+        each!(&mut self.items, items => std::ptr::from_mut(&mut **items).expose_provenance())
+    }
+
+    /// Makes room for at least one more item.
+    pub fn reserve(&mut self) {
+        each!(&mut self.items, items => items.reserve(1));
+    }
+
+    pub fn floats(&self) -> Option<&[f64]> {
+        match &self.items {
+            Items::Floats(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    /// Sorts numbers, which is much faster than sorting arbitrary values.
+    pub fn sorted(&self) -> Result<List, String> {
+        let mut list = self.copy();
+        match &mut list.items {
+            Items::Ints(items) => items.sort_unstable(),
+            Items::Floats(items) if items.len() > 1 && items.iter().any(|n| n.is_nan()) => {
+                return Err("`nan` has no order".into());
+            }
+            Items::Floats(items) => {
+                items.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+            }
+            _ => {}
+        }
+        Ok(list)
+    }
+
+    pub fn holds_numbers(&self) -> bool {
+        matches!(self.items, Items::Ints(_) | Items::Floats(_))
     }
 
     /// Whether an item can go in without any check or conversion.

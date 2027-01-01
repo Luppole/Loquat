@@ -39,6 +39,8 @@ pub struct Heap {
     threshold: usize,
     /// Strings in the program text. They are never freed.
     pub types: Types,
+    /// Where machine code finds the contents of typed objects, by slot.
+    addresses: Vec<usize>,
     constants: HashMap<Rc<str>, ObjId>,
     worklist: Vec<ObjId>,
     stats: HeapStats,
@@ -54,6 +56,7 @@ impl Default for Heap {
             debt: 0,
             threshold: MIN_THRESHOLD,
             types: Types::default(),
+            addresses: Vec::new(),
             constants: HashMap::new(),
             worklist: Vec::new(),
             stats: HeapStats::default(),
@@ -139,6 +142,25 @@ impl Heap {
             },
             _ => None,
         }
+    }
+
+    pub fn addresses(&self) -> &[usize] {
+        &self.addresses
+    }
+
+    /// Makes the address of a typed object known to machine code: that of the
+    /// vector of a list, or that of the first field of a struct.
+    pub fn set_address(&mut self, id: ObjId) {
+        let address = match self.get_mut(id) {
+            Obj::List(list) => list.address(),
+            Obj::Instance { fields, .. } => fields.as_mut_ptr().expose_provenance(),
+            _ => return,
+        };
+        let index = id.0 as usize;
+        if self.addresses.len() <= index {
+            self.addresses.resize(self.slots.len().max(index + 1), 0);
+        }
+        self.addresses[index] = address;
     }
 
     /// Accounts for an object that grew after it was allocated.
