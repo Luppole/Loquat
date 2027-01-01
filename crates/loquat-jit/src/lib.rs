@@ -68,6 +68,8 @@ struct Effects {
     resizes: bool,
     /// Puts another object into a list or a struct.
     replaces: bool,
+    /// Changes a field of a struct.
+    sets_fields: bool,
 }
 
 impl Effects {
@@ -75,6 +77,7 @@ impl Effects {
         self.allocates |= other.allocates;
         self.resizes |= other.resizes;
         self.replaces |= other.replaces;
+        self.sets_fields |= other.sets_fields;
     }
 }
 
@@ -218,6 +221,7 @@ impl Jit {
             ExprKind::SetIndex { value, .. } | ExprKind::SetField { value, .. } => {
                 let is_plain = [TypeId::INT, TypeId::FLOAT, TypeId::BOOL, TypeId::NIL];
                 effects.replaces = !is_plain.contains(&value.ty);
+                effects.sets_fields = matches!(expr.kind, ExprKind::SetField { .. });
             }
             ExprKind::Call(id, _) => {
                 effects = self.functions.get(id).map_or(effects, |f| f.effects);
