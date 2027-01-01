@@ -150,6 +150,16 @@ xs[0] = 10
 print(xs, xs[-1], xs[1..3], len(xs))   # prints: [10, 2, 3, 4] 4 [2, 3] 4
 ```
 
+A list can also be made from a loop. More `for` and `if` parts can follow, and
+each one is nested in the one before it.
+
+```loq
+print([n * n for n in 1..=5])   # prints: [1, 4, 9, 16, 25]
+print([c for c in "a-b-c" if c != "-"])   # prints: ["a", "b", "c"]
+let grid = [[0.0 for x in 0..3] for y in 0..2]
+print(grid)   # prints: [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+```
+
 Maps keep the order in which keys were added. A plain word before the colon is
 a string key. Any value can be a key, including lists and structs.
 

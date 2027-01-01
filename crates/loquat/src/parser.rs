@@ -49,6 +49,12 @@ struct FunctionContext {
 }
 
 /// A function up to its body.
+/// A part of `[x for x in xs if x > 0]`.
+enum Clause {
+    For(Vec<Pattern>, Box<Expr>),
+    If(Box<Expr>),
+}
+
 struct Signature {
     name: Option<Ident>,
     params: Vec<Param>,
@@ -902,7 +908,7 @@ impl Parser<'_> {
             }
             Tok::Sym("[") => {
                 self.advance();
-                ExprKind::List(self.list("]", |p| p.expr())?.0)
+                self.list_literal(start)?
             }
             Tok::Sym("{") if self.at_map() => {
                 self.advance();
@@ -1249,6 +1255,97 @@ impl Parser<'_> {
             | ExprKind::Nil
             | ExprKind::Bool(_) => Ok(expr),
             _ => Err(self.error(expr.span, "a pattern must be a plain value")),
+        }
+    }
+
+    /// Parses `1, 2]` or `x * 2 for x in xs if x > 0]`.
+    fn list_literal(&mut self, start: Span) -> Parse<ExprKind> {
+        let mut clauses = Vec::new();
+        let (mut items, end) = self.list("]", |p| {
+            let item = p.expr()?;
+            if clauses.is_empty() && p.at_keyword(Keyword::For) {
+                clauses = p.comprehension()?;
+                if p.at(",") {
+                    return Err(p.unexpected("`]`"));
+                }
+            }
+            Ok(item)
+        })?;
+        if clauses.is_empty() {
+            return Ok(ExprKind::List(items));
+        }
+        if items.len() > 1 {
+            let message = "a list with `for` has one expression before it";
+            return Err(self.error(items[0].span, message));
+        }
+        let span = start.to(end);
+        let expr = |kind| Expr { kind, span };
+        let stmt = |expr| Stmt {
+            kind: StmtKind::Expr(expr),
+            span,
+        };
+        // Becomes a block that pushes to a list, whose name no program has.
+        let name: Name = format!("list at {}", start.start).into();
+        let list = || Box::new(expr(ExprKind::Ident(name.clone())));
+        let item = items.remove(0);
+        let push = Ident {
+            name: "push".into(),
+            span: item.span,
+        };
+        let mut body = Expr {
+            span: item.span,
+            kind: ExprKind::Method(list(), push, vec![item]),
+        };
+        for clause in clauses.into_iter().rev() {
+            let block = Block {
+                stmts: vec![stmt(body)],
+                span,
+            };
+            body = expr(match clause {
+                Clause::For(patterns, iterable) => ExprKind::For {
+                    patterns,
+                    iterable,
+                    body: block,
+                },
+                Clause::If(condition) => ExprKind::If {
+                    condition,
+                    then: block,
+                    otherwise: None,
+                },
+            });
+        }
+        let declare = StmtKind::Let {
+            pattern: Pattern {
+                kind: PatternKind::Bind(name.clone()),
+                span,
+            },
+            mutable: false,
+            ty: None,
+            value: expr(ExprKind::List(Vec::new())),
+        };
+        let declare = Stmt {
+            kind: declare,
+            span,
+        };
+        let stmts = vec![declare, stmt(body), stmt(*list())];
+        Ok(ExprKind::Block(Block { stmts, span }))
+    }
+
+    fn comprehension(&mut self) -> Parse<Vec<Clause>> {
+        let mut clauses = Vec::new();
+        loop {
+            if self.eat_keyword(Keyword::For) {
+                let mut patterns = vec![self.pattern()?];
+                if self.eat(",") {
+                    patterns.push(self.pattern()?);
+                }
+                self.expect_keyword(Keyword::In)?;
+                clauses.push(Clause::For(patterns, self.boxed_expr()?));
+            } else if self.eat_keyword(Keyword::If) {
+                clauses.push(Clause::If(self.boxed_expr()?));
+            } else {
+                return Ok(clauses);
+            }
         }
     }
 
