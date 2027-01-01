@@ -141,8 +141,8 @@ python3 -m http.server --directory web/dist   # open http://localhost:8000
 
 ## Speed
 
-Typed functions are compiled to machine code. They take 1.1 to 3.8 times as long as
-the same program in C, and are 17 to 48 times as fast as Python:
+Typed functions are compiled to machine code. They take 1.1 to 2.8 times as long as
+the same program in C, and are 20 to 66 times as fast as Python:
 
 | Benchmark | Loquat | C (`gcc -O2`) | Python 3.13 |
 | --- | ---: | ---: | ---: |
