@@ -1,0 +1,55 @@
+# An interpreter for Brainfuck, a language with eight instructions.
+
+# Finds the partner of every bracket.
+fn match_brackets(program) {
+    let partner = {}
+    let open = []
+    for i, c in program {
+        if c == "[" {
+            open.push(i)
+        } else if c == "]" {
+            if open == [] { throw Error("no `[` for the `]` at {i}") }
+            let start = open.pop()
+            partner[start] = i
+            partner[i] = start
+        }
+    }
+    if open != [] { throw Error("no `]` for the `[` at {open.last()}") }
+    partner
+}
+
+fn run(program) {
+    let partner = match_brackets(program)
+    let memory = {}
+    var output = ""
+    var at = 0
+    var i = 0
+    while i < len(program) {
+        let value = memory.get(at, 0)
+        match program[i] {
+            ">" => at += 1
+            "<" => at -= 1
+            "+" => memory[at] = (value + 1) % 256
+            "-" => memory[at] = (value - 1) % 256
+            "." => output += chr(value)
+            "[" => if value == 0 { i = partner[i] }
+            "]" => if value != 0 { i = partner[i] }
+            _ => {}
+        }
+        i += 1
+    }
+    output
+}
+
+let hello = "++++++++[>++++[>++>+++>+++>+<<<<-]>+>+>->>+[<]<-]>>.>---.+++++++
+..+++.>>.<-.<.+++.------.--------.>>+.>++."
+write(run(hello))
+
+test "adds two numbers" {
+    assert run("++++++[>++++++++<-]>+++.") == "3"
+}
+
+test "reports a missing bracket" {
+    let message = try { run("[") } catch e { e.message }
+    assert message == "no `]` for the `[` at 0"
+}
