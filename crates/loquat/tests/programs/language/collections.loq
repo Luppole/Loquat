@@ -1,0 +1,39 @@
+let xs = [1, 2, 3]
+xs.push(4, 5)
+xs[0] = 10
+xs[-1] += 1
+print(xs, xs[-1], xs[1..3], xs[-2..100], len(xs))   # prints: [10, 2, 3, 4, 6] 6 [2, 3] [4, 6] 5
+print(xs.pop(), xs.remove(0), xs, 3 in xs)   # prints: 6 10 [2, 3, 4] true
+let m = {a: 1, "two words": 2, 3: "three"}
+m["b"] = 5
+m.a += 1
+m.c = 7
+print(m)   # prints: {a: 2, "two words": 2, 3: "three", b: 5, c: 7}
+print(m.a, m["two words"], m[3], "a" in m, "z" not in m, m.get("z"), m.get("z", 0))   # prints: 2 2 three true true nil 0
+m.remove("a")
+print(m.keys(), len(m))   # prints: ["two words", 3, "b", "c"] 4
+# Lists and structs work as keys.
+struct P(x, y)
+let grid = {}
+grid[[1, 2]] = "list"
+grid[P(1, 2)] = "struct"
+grid[1.0] = "one"
+print(grid[[1, 2]], grid[P(1, 2)], grid[1])   # prints: list struct one
+# A stored key does not change with the list it came from.
+let key = [1]
+let held = {}
+held[key] = true
+key.push(2)
+print(held)   # prints: {[1]: true}
+print({a: [1, {b: 2}]} == {a: [1, {b: 2}]}, {a: 1} == {a: 2})   # prints: true false
+print({}, [], [[]], {x: nil})   # prints: {} [] [[]] {x: nil}
+let itself = [1]
+itself.push(itself)
+print(len(str(itself)) > 10)   # prints: true
+print((1..4)[1], 3 in 1..4, 4 in 1..4, 1..=3 == 1..4)   # prints: 2 true false true
+# Changing a map while looping over it.
+let big = {}
+for i in 0..100 { big[i] = i }
+var seen = 0
+for k in big { seen += 1; big.remove(k) }
+print(seen, len(big))   # prints: 100 0

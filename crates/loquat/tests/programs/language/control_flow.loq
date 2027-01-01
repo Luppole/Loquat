@@ -1,0 +1,39 @@
+var i = 0
+while i < 5 {
+    i += 1
+    if i == 2 { continue }
+    if i == 4 { break }
+    write(i, "")
+}
+print()   # prints: 1 3
+for i in 0..3 { write(i, "") }
+for i in 1..=3 { write(i, "") }
+print()   # prints: 0 1 2 1 2 3
+for k, v in {a: 1, b: 2} { write(k, v, "") }
+for k in {a: 1, b: 2} { write(k, "") }
+print()   # prints: a 1 b 2 a b
+for i, [a, b] in [[1, 2], [3, 4]] { write(i, a + b, "") }
+print()   # prints: 0 3 1 7
+# Leaving a loop from the middle of an expression.
+var log = []
+for x in 0..5 {
+    log.push([x, if x == 3 { break } else { x * x }])
+}
+print(log)   # prints: [[0, 0], [1, 1], [2, 4]]
+for x in 0..3 {
+    let y = 100 + (if x == 1 { continue } else { x })
+    write(y, "")
+}
+print()   # prints: 100 102
+fn find(grid, wanted) {
+    for y, row in grid {
+        for x, cell in row {
+            if cell == wanted { return [x, y] }
+        }
+    }
+}
+print(find([[1, 2], [3, 4]], 3), find([[1]], 9))   # prints: [0, 1] nil
+let long = [3, 1, 2]
+    |> sort()
+    |> map(fn(x) => x * 2)
+print(long)   # prints: [2, 4, 6]

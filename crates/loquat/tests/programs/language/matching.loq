@@ -1,0 +1,47 @@
+fn describe(x) => match x {
+    0 => "zero"
+    1 | 2 | 3 => "small"
+    4..10 => "medium"
+    -5..=-1 => "negative"
+    1.5 => "float"
+    "hi" => "greeting"
+    nil => "nothing"
+    true | false => "bool"
+    [] => "empty"
+    [x] => "one {x}"
+    [1, ..rest, 9] => "from 1 to 9 over {rest}"
+    [first, .., last] => "{first} to {last}"
+    {kind: "circle", r} => "circle {r}"
+    {kind} => "kind {kind}"
+    n if type(n) == "int" and n > 1000 => "huge"
+    _ => "other"
+}
+print(describe(0), describe(2), describe(4), describe(9), describe(10))   # prints: zero small medium medium other
+print(describe(-1), describe(1.5), describe("hi"), describe(nil), describe(false))   # prints: negative float greeting nothing bool
+print(describe([]), describe([7]), describe([1, 5, 6, 9]), describe([2, 3, 4]))   # prints: empty one 7 from 1 to 9 over [5, 6] 2 to 4
+print(describe({kind: "circle", r: 2}), describe({kind: "x"}), describe({}), describe(2000))   # prints: circle 2 kind x other huge
+enum Tree { Leaf, Node(left, value, right) }
+fn insert(tree, v) => match tree {
+    Leaf => Node(Leaf, v, Leaf)
+    Node(l, x, r) if v < x => Node(insert(l, v), x, r)
+    Node(l, x, r) => Node(l, x, insert(r, v))
+}
+fn walk(tree) => match tree {
+    Leaf => []
+    Node(l, v, r) => walk(l) + [v] + walk(r)
+}
+print([5, 2, 8, 1].reduce(Leaf, insert) |> walk)   # prints: [1, 2, 5, 8]
+fn depth(t) => match t {
+    Node(Node(Node, _, _), _, _) => "deep"
+    Tree => "shallow"
+}
+print(depth(Leaf), depth([3, 2, 1].reduce(Leaf, insert)))   # prints: shallow deep
+struct P(x, y)
+print(match P(1, 2) { {x, y: 3} => "no", P(1, y) => "y={y}" })   # prints: y=2
+# An arm can be a statement.
+var n = 0
+match 1 {
+    1 => n = 5
+    _ => {}
+}
+print(n)   # prints: 5
