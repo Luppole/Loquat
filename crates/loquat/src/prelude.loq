@@ -1,0 +1,209 @@
+# The part of the standard library that is written in Loquat.
+#
+# Functions that take a collection accept anything a `for` loop accepts. Given
+# a generator, `map`, `filter` and friends return a generator, so they work on
+# endless sequences too.
+
+struct Error(message)
+
+fn _is_lazy(items) => type(items) == "generator"
+
+fn list(items) {
+    var out = []
+    for item in items { out.push(item) }
+    out
+}
+
+fn map(items, f) {
+    if _is_lazy(items) { return _lazy_map(items, f) }
+    var out = []
+    for item in items { out.push(f(item)) }
+    out
+}
+
+fn _lazy_map(items, f) {
+    for item in items { yield f(item) }
+}
+
+fn filter(items, keep) {
+    if _is_lazy(items) { return _lazy_filter(items, keep) }
+    var out = []
+    for item in items {
+        if keep(item) { out.push(item) }
+    }
+    out
+}
+
+fn _lazy_filter(items, keep) {
+    for item in items {
+        if keep(item) { yield item }
+    }
+}
+
+fn flat_map(items, f) {
+    var out = []
+    for item in items {
+        for inner in f(item) { out.push(inner) }
+    }
+    out
+}
+
+fn each(items, f) {
+    for item in items { f(item) }
+}
+
+fn reduce(items, start, f) {
+    var total = start
+    for item in items { total = f(total, item) }
+    total
+}
+
+fn sum(items, start = 0) {
+    var total = start
+    for item in items { total += item }
+    total
+}
+
+fn product(items) {
+    var total = 1
+    for item in items { total *= item }
+    total
+}
+
+fn count(items, matches = nil) {
+    var n = 0
+    for item in items {
+        if matches == nil or matches(item) { n += 1 }
+    }
+    n
+}
+
+fn any(items, matches) {
+    for item in items {
+        if matches(item) { return true }
+    }
+    false
+}
+
+fn all(items, matches) {
+    for item in items {
+        if not matches(item) { return false }
+    }
+    true
+}
+
+fn find(items, matches) {
+    for item in items {
+        if matches(item) { return item }
+    }
+    nil
+}
+
+fn take(items, n) {
+    var out = []
+    if n <= 0 { return out }
+    for item in items {
+        out.push(item)
+        if len(out) == n { break }
+    }
+    out
+}
+
+fn skip(items, n) {
+    var out = []
+    var i = 0
+    for item in items {
+        if i >= n { out.push(item) }
+        i += 1
+    }
+    out
+}
+
+fn take_while(items, keep) {
+    var out = []
+    for item in items {
+        if not keep(item) { break }
+        out.push(item)
+    }
+    out
+}
+
+fn step(items, n) {
+    var i = 0
+    for item in items {
+        if i % n == 0 { yield item }
+        i += 1
+    }
+}
+
+fn iterate(start, f) {
+    var value = start
+    while true {
+        yield value
+        value = f(value)
+    }
+}
+
+fn enumerate(items) {
+    var out = []
+    for item in items { out.push([len(out), item]) }
+    out
+}
+
+fn zip(a, b) {
+    let others = list(b)
+    var out = []
+    if others == [] { return out }
+    for item in a {
+        out.push([item, others[len(out)]])
+        if len(out) == len(others) { break }
+    }
+    out
+}
+
+fn sort(items, key = nil) {
+    let items = list(items)
+    _sort(items, if key == nil { items } else { map(items, key) })
+}
+
+fn unique(items) {
+    let seen = {}
+    for item in items { seen[item] = true }
+    seen.keys()
+}
+
+fn group_by(items, key) {
+    let groups = {}
+    for item in items {
+        let k = key(item)
+        if k in groups { groups[k].push(item) } else { groups[k] = [item] }
+    }
+    groups
+}
+
+fn tally(items) {
+    let counts = {}
+    for item in items { counts[item] = counts.get(item, 0) + 1 }
+    counts
+}
+
+fn min_by(items, key) => sort(items, key).first()
+
+fn max_by(items, key) => sort(items, key).last()
+
+fn chunks(items, size) {
+    if size < 1 { throw Error("a chunk needs at least 1 item") }
+    var out = []
+    for item in items {
+        if out == [] or len(out.last()) == size { out.push([]) }
+        out.last().push(item)
+    }
+    out
+}
+
+fn windows(items, size) {
+    let items = list(items)
+    map(0..len(items) - size + 1, fn(i) => items[i..i + size])
+}
+
+let pi = 3.141592653589793
