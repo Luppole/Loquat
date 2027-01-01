@@ -21,6 +21,8 @@ Usage: loquat [command]
   repl                 start an interactive prompt, the default
   check <file>...      look for mistakes without running
   test <path>...       run the test blocks of files, or of all files in a folder
+  fmt <path>...        lay out files in the standard style. With --check first,
+                       only report the files that would change
   disasm <file>        show the bytecode
   eval <code>          run code from the command line
   help                 show this text
@@ -47,9 +49,11 @@ fn main() -> ExitCode {
         ["eval" | "-e", code] => eval(code),
         ["check", files @ ..] if !files.is_empty() => check(files),
         ["test", paths @ ..] if !paths.is_empty() => test(paths),
+        ["fmt", "--check", paths @ ..] if !paths.is_empty() => format(paths, true),
+        ["fmt", paths @ ..] if !paths.is_empty() => format(paths, false),
         ["disasm", file] => disassemble(file),
         ["run", file, rest @ ..] => run(file, rest),
-        ["run" | "eval" | "-e" | "check" | "test" | "disasm", ..] => {
+        ["run" | "eval" | "-e" | "check" | "test" | "fmt" | "disasm", ..] => {
             Err(format!("wrong arguments for `{}`\n\n{USAGE}", args[0]))
         }
         [option, ..] if option.starts_with('-') && *option != "-" => {
@@ -130,7 +134,31 @@ fn disassemble(file: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn test(paths: &[&str]) -> Result<(), String> {
+/// Lays out programs in the standard style, or only reports which ones differ.
+fn format(paths: &[&str], check: bool) -> Result<(), String> {
+    let mut reports = Vec::new();
+    for file in all_programs(paths)? {
+        let name = file.display().to_string();
+        let source = load(&name)?;
+        match loquat::format(&source) {
+            Err(error) => reports.push(render(&error)),
+            Ok(text) if name == "-" => print!("{text}"),
+            Ok(text) if text == source.text => {}
+            Ok(_) if check => reports.push(format!("{name} is not formatted")),
+            Ok(text) => {
+                std::fs::write(&file, text).map_err(|e| format!("cannot write {name}: {e}"))?;
+                println!("formatted {name}");
+            }
+        }
+    }
+    if reports.is_empty() {
+        return Ok(());
+    }
+    Err(reports.join("\n"))
+}
+
+/// Replaces folders by the programs inside them.
+fn all_programs(paths: &[&str]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for path in paths {
         let path = Path::new(path);
@@ -141,8 +169,12 @@ fn test(paths: &[&str]) -> Result<(), String> {
             files.push(path.to_path_buf());
         }
     }
+    Ok(files)
+}
+
+fn test(paths: &[&str]) -> Result<(), String> {
     let (mut passed, mut failed) = (0, 0);
-    for file in files {
+    for file in all_programs(paths)? {
         let name = file.display().to_string();
         let source = load(&name)?;
         let output = Rc::new(RefCell::new(String::new()));

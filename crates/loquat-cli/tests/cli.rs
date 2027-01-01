@@ -145,3 +145,22 @@ fn disasm_shows_names_and_lines() {
     assert!(run.out.contains("   1  Int 3"), "{}", run.out);
     assert!(run.out.contains("GetGlobal price"), "{}", run.out);
 }
+
+#[test]
+fn fmt_rewrites_files() {
+    let folder = folder("fmt", &[("a.loq", "let x=1\n"), ("b.loq", "let y = 2\n")]);
+    let path = folder.to_str().unwrap();
+    let check = loquat(&["fmt", "--check", path], "");
+    assert!(!check.ok);
+    assert!(
+        check.err.contains("a.loq is not formatted"),
+        "{}",
+        check.err
+    );
+    assert!(!check.err.contains("b.loq"), "{}", check.err);
+    assert!(loquat(&["fmt", path], "").ok);
+    assert!(loquat(&["fmt", "--check", path], "").ok);
+    let text = std::fs::read_to_string(folder.join("a.loq")).unwrap();
+    assert_eq!(text, "let x = 1\n");
+    assert_eq!(loquat(&["fmt", "-"], "f( 1 )").out, "f(1)\n");
+}
