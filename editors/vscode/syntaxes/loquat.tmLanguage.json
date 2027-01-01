@@ -65,7 +65,7 @@
           "match": "\\b(as|assert|break|catch|continue|else|for|if|import|match|return|test|throw|try|while|yield)\\b"
         },
         { "name": "keyword.operator.word.loquat", "match": "\\b(and|in|not|or)\\b" },
-        { "name": "storage.type.loquat", "match": "\\b(enum|fn|let|struct|var)\\b" },
+        { "name": "storage.type.loquat", "match": "\\b(enum|fast(?=\\s+fn)|fn|let|struct|var)\\b" },
         { "name": "constant.language.loquat", "match": "\\b(true|false|nil)\\b" },
         { "name": "variable.language.self.loquat", "match": "\\bself\\b" }
       ]

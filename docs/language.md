@@ -370,6 +370,43 @@ print(try { half("x") } catch e { e.message })   # prints: `n` must be a float, 
 A list that was used as `[float]` stays a list of floats. Ints in it become
 floats, and putting in anything else is an error. A copy is free again.
 
+## Fast functions
+
+A function with types for all its parameters runs as machine code if it can. Write
+`fast fn` to be sure: then the program doesn't start if something in the function
+needs the interpreter, and the error says what.
+
+```loq
+fast fn count_primes(limit: int) -> int {
+    let composite = [false] * (limit + 1)
+    var count = 0
+    for n in 2..=limit {
+        if composite[n] { continue }
+        count += 1
+        for m in (n * n..=limit).step(n) { composite[m] = true }
+    }
+    count
+}
+print(count_primes(1_000_000))   # prints: 78498
+```
+
+Machine code works with ints, floats, bools, lists of them, and structs whose
+fields have such types. It can call other functions with types. It cannot use
+strings, maps, `match`, `try`, functions as values, or global variables except
+numbers declared with `let`.
+
+```loq
+fast fn label(n: int) -> int {
+    let names = {}   # error: machine code cannot use maps
+    n
+}
+```
+
+Fast functions give the same results and the same errors as the interpreter: an
+int that overflows and an index out of range still stop the program.
+`loquat check --json file.loq` tells for every function with types whether it runs
+as machine code, and why not. The playground runs everything in the interpreter.
+
 ## Generators
 
 A function that contains `yield` is a generator. It runs only as far as somebody
