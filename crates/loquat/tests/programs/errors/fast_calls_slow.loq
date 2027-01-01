@@ -1,0 +1,2 @@
+fn g(x) => x
+fast fn f(x: int) => g(x)   # error: `g` has no types, so it cannot run as machine code, but `f` is a `fast` function

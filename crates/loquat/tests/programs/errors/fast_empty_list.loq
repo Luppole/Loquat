@@ -1,0 +1,4 @@
+fast fn f(n: int) {
+    let xs = []   # error: the type of the items of `xs` is not known, but `f` is a `fast` function
+    len(xs)
+}
