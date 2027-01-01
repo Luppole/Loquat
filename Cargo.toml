@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/loquat", "crates/loquat-cli", "crates/loquat-wasm"]
+members = ["crates/loquat", "crates/loquat-cli", "crates/loquat-jit", "crates/loquat-wasm"]
 
 [workspace.package]
 version = "0.1.0"

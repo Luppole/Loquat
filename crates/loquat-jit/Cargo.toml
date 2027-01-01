@@ -1,0 +1,15 @@
+[package]
+name = "loquat-jit"
+description = "Compiles typed Loquat functions to machine code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cranelift-codegen = "0.139.1"
+cranelift-frontend = "0.139.1"
+cranelift-jit = "0.139.1"
+cranelift-module = "0.139.1"
+cranelift-native = "0.139.1"
+loquat = { path = "../loquat" }

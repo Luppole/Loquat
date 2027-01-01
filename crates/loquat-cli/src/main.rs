@@ -1,6 +1,7 @@
 //! The `loquat` command.
 
 mod host;
+mod native;
 mod repl;
 
 use std::cell::RefCell;
@@ -31,6 +32,10 @@ Usage: loquat [command]
 Use - as the file to read from standard input.";
 
 fn main() -> ExitCode {
+    native::with_big_stack(start)
+}
+
+fn start() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
@@ -88,7 +93,7 @@ fn render(error: &loquat::Diagnostic) -> String {
 
 fn engine(args: &[&str]) -> Engine {
     let args = args.iter().map(|arg| arg.to_string()).collect();
-    Engine::new(Box::new(Terminal::new(args)))
+    native::engine(Terminal::new(args))
 }
 
 fn run(file: &str, args: &[&str]) -> Result<(), String> {
@@ -178,7 +183,7 @@ fn test(paths: &[&str]) -> Result<(), String> {
         let name = file.display().to_string();
         let source = load(&name)?;
         let output = Rc::new(RefCell::new(String::new()));
-        let mut engine = Engine::new(Box::new(Terminal::captured(output.clone())));
+        let mut engine = native::engine(Terminal::captured(output.clone()));
         let results = match engine.run_tests(&source) {
             Ok(results) => results,
             Err(error) => {

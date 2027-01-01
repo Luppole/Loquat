@@ -3,9 +3,10 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 
 use loquat::value::Value;
-use loquat::{Engine, Source};
+use loquat::Source;
 
 use crate::host::Terminal;
+use crate::native;
 
 const HELP: &str = "\
 Type an expression to see its value, or any statement to run it.
@@ -17,7 +18,7 @@ An unfinished line continues on the next one, and an empty line ends it.
 
 pub fn run() {
     let color = io::stdout().is_terminal();
-    let mut engine = Engine::new(Box::new(Terminal::new(Vec::new())));
+    let mut engine = native::engine(Terminal::new(Vec::new()));
     println!(
         "Loquat {} (:help for help, :quit to leave)",
         env!("CARGO_PKG_VERSION")
