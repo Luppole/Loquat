@@ -1,0 +1,62 @@
+# A tour of Loquat. Change anything and run it again.
+
+# `let` is fixed, `var` can change.
+let fruit = "loquat"
+var basket = 3
+basket += 2
+print("{basket} {fruit}s")
+
+# The last expression of a block is its value.
+fn size(n) {
+    if n > 4 { "big" } else { "small" }
+}
+print("a {size(basket)} basket")
+
+# Pipes pass a value on as the first argument.
+1..=10
+    |> filter(fn(n) => n % 2 == 1)
+    |> map(fn(n) => n ** 2)
+    |> sum
+    |> print
+
+# Enums hold data, and `match` takes it apart. Remove an arm of `area` to
+# see what happens when a case is missing.
+enum Shape {
+    Circle(radius)
+    Rect(width, height)
+
+    fn area(self) => match self {
+        Circle(r) => pi * r ** 2
+        Rect(w, h) => w * h
+    }
+}
+for shape in [Circle(1), Rect(2, 3)] {
+    print(shape, "has area", shape.area() |> fixed(2))
+}
+
+# Structs can define operators.
+struct Vec(x, y) {
+    fn +(self, other) => Vec(self.x + other.x, self.y + other.y)
+}
+print(Vec(1, 2) + Vec(3, 4))
+
+# Generators make values one at a time, so they can be endless.
+fn fibonacci() {
+    var [a, b] = [0, 1]
+    while true {
+        yield a
+        let next = a + b
+        a = b
+        b = next
+    }
+}
+print(fibonacci() |> filter(fn(n) => n % 2 == 0) |> take(8))
+
+# Errors are values too.
+let result = try { 1 / 0 } catch e { "caught: {e.message}" }
+print(result)
+
+# Tests live next to the code.
+test "the area of a rectangle" {
+    assert Rect(2, 3).area() == 6
+}
