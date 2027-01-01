@@ -19,6 +19,7 @@ any of them into the playground to try it.
 - [Errors](#errors)
 - [Modules](#modules)
 - [Tests](#tests)
+- [Layout](#layout)
 - [Operators](#operators)
 
 ## Values
@@ -406,6 +407,12 @@ A failed `assert` shows both sides:
 ```loq
 assert 1 + 1 == 3   # error: with 2 on the left and 3 on the right
 ```
+
+## Layout
+
+`loquat fmt file.loq` lays out a program in the standard style. It keeps your
+line breaks and comments, and fixes the indentation, the spaces and the empty
+lines. `loquat fmt --check folder` only reports the files that would change.
 
 ## Operators
 

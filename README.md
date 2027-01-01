@@ -71,6 +71,7 @@ cargo run --release -- examples/maze.loq
 | `loquat repl` | starts an interactive prompt |
 | `loquat check file.loq` | looks for mistakes without running |
 | `loquat test folder` | runs the `test` blocks |
+| `loquat fmt folder` | lays out programs in the standard style |
 | `loquat disasm file.loq` | shows the bytecode |
 
 ## Learn it
