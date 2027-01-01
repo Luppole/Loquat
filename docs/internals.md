@@ -12,14 +12,17 @@ text ──lexer──▶ tokens ──parser──▶ syntax tree ──compile
 | `lexer.rs` | splits text into tokens. Strings with code inside become nested tokens |
 | `parser.rs`, `ast.rs` | build the syntax tree, by recursive descent and precedence climbing |
 | `compiler.rs`, `globals.rs` | resolve names, check the program and write bytecode |
+| `types.rs`, `lower.rs`, `ir.rs` | turn functions with types into typed code, for the machine code |
 | `bytecode.rs` | the instructions, and the listing of `loquat disasm` |
 | `vm.rs` | runs the bytecode |
 | `heap.rs`, `value.rs`, `map.rs` | values, objects and the garbage collector |
 | `natives.rs`, `prelude.loq` | the standard library, in Rust and in Loquat |
 | `engine.rs`, `host.rs` | the interface for programs that embed Loquat |
-| `diagnostic.rs` | errors with the source line and a hint |
+| `diagnostic.rs`, `habits.rs` | errors with the source line and a hint |
+| `std/` | the modules for calculations, in Loquat |
 
-`crates/loquat-cli` is the command line tool, and `crates/loquat-wasm` with `web`
+`crates/loquat-jit` writes machine code for typed functions. It is a crate of its
+own because it depends on Cranelift and needs `unsafe`. `crates/loquat-cli` is the command line tool, and `crates/loquat-wasm` with `web`
 is the playground.
 
 ## The compiler does the checks
@@ -103,6 +106,35 @@ time, so its cost stays in proportion to the work.
 A missing root in a collector shows up as a rare and strange bug. So the tests
 run every program a second time, with a collection at every opportunity, and
 compare the results.
+
+## Machine code
+
+A function whose parameters all have types is compiled twice: to bytecode like
+every other, and to typed code in `ir.rs`, where the type of each expression is
+known. If that is not possible, the reason is an error for a `fast` function, and for
+others it only means that the bytecode runs.
+
+The interpreter knows nothing about processors. It calls a `Machine`, which is a
+trait, and `loquat-jit` implements it. The first call of a function translates it, and
+all functions it can reach, with Cranelift. That takes about a millisecond.
+
+- **Numbers** are in registers, without a tag. A `[float]` is one block of 8 byte
+  numbers, in the interpreter too.
+- **Objects** keep their place on the heap as an index, next to the address of their
+  items. The address is looked up again only when an object comes from a list, a
+  field or a call.
+- **Checks** stay. Each int operation tests for an overflow and each index for its
+  range, and the code for the error is moved away from the loop.
+- **Rows of matrices** are looked up before a loop instead of in every round, if
+  nothing in the loop can move or replace them. If the row does not exist, nothing
+  happens until the loop gets there, so the error is the same one.
+- **Small functions** are copied into their callers.
+- **The garbage collector** finds the objects of running functions in a separate list
+  of roots. A function that makes no objects, and calls none that does, skips this.
+
+An error returns through every function on the way, and each adds itself to the stack
+trace. So machine code and interpreter give the same report. The tests run every
+program with both, each also with constant garbage collection.
 
 ## The playground
 

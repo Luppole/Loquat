@@ -1,7 +1,7 @@
 // Colors Loquat code. Strings nest, because `"{...}"` contains code.
 
 const KEYWORDS = new Set(
-  ("and as assert break catch continue else enum fn for if import in let match not or " +
+  ("and as assert break catch continue else enum fast fn for if import in let match not or " +
     "return struct test throw try var while yield").split(" "),
 );
 const CONSTANTS = new Set(["true", "false", "nil", "self"]);
