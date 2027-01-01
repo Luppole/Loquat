@@ -2,7 +2,12 @@
   <img src="web/icon.svg" alt="" width="88">
   <h1>Loquat</h1>
   <p>A programming language for heavy calculations that is easy to write, for people and for language models.<br>Typed functions run as machine code, close to the speed of C.</p>
+  <p><b><a href="https://luppole.github.io/Loquat/">Try it in the browser</a></b> · <a href="docs/language.md">Language guide</a> · <a href="#speed">Benchmarks</a> · <a href="https://github.com/Luppole/Loquat/releases/latest">Download</a></p>
 </div>
+
+![A recorded terminal session: a program that counts primes takes 2.4 seconds in Python and 0.1 seconds in Loquat, a check explains why a function cannot be machine code, and a program draws the Mandelbrot set](docs/images/demo.webp)
+
+Typed functions take 1.1 to 2.8 times as long as the same program in C, and are 20 to 66 times as fast as Python. [See the benchmarks](#speed), and how to repeat them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/playground-dark.png">
@@ -88,7 +93,9 @@ interpreter has no dependencies and no `unsafe` code. [How Loquat works](docs/in
 
 ## Get started
 
-With [Rust](https://rustup.rs) installed:
+Download the program for Linux, macOS or Windows from the
+[latest release](https://github.com/Luppole/Loquat/releases/latest), or install it with
+[Rust](https://rustup.rs):
 
 ```sh
 cargo install --git https://github.com/Luppole/Loquat loquat-cli
