@@ -12,6 +12,7 @@ use crate::ast::BinOp;
 use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
 use crate::context::{with_article, Context};
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
+use crate::ir::Code;
 use crate::list::List;
 use crate::map::Map;
 use crate::natives::{self, Native, NATIVES};
@@ -26,6 +27,8 @@ const MAX_REPEAT: usize = 1 << 28;
 
 pub struct Vm {
     pub cx: Context,
+    /// The functions that can run as machine code.
+    pub code: Code,
     stack: Vec<Value>,
     frames: Vec<Frame>,
     pub globals: Vec<Value>,
@@ -134,6 +137,7 @@ impl Vm {
         let next_symbol = cx.symbols.intern("next");
         Vm {
             cx,
+            code: Code::default(),
             stack: Vec::new(),
             frames: Vec::new(),
             globals: Vec::new(),

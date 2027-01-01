@@ -8,15 +8,18 @@
 //! never changes. A `var` that a closure might use is put in a heap cell, and
 //! the closure copies the reference to it.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::ast::*;
+use crate::ast::{self, *};
 use crate::bytecode::*;
 use crate::diagnostic::{arity_message, count, suggest, Diagnostic, Source, Span};
-use crate::globals::{Global, GlobalKind, Globals, TypeInfo, BUILTINS};
+use crate::globals::{Callable, Constant, Global, GlobalKind, Globals, TypeInfo, BUILTINS};
 use crate::heap::Heap;
+use crate::ir::{Code, FuncId};
 use crate::lexer::Keyword;
+use crate::lower::{is_native, lower, Candidate, Lowered};
 use crate::symbol::{Symbol, Symbols};
 use crate::types::{better_name, kind_named, Ty, TypeId};
 use crate::value::Value;
@@ -27,6 +30,8 @@ pub struct Compiled {
     /// Runs the top level of the program.
     pub script: Rc<Function>,
     pub tests: Vec<(Name, Rc<Function>)>,
+    /// What became of the functions with types.
+    pub lowered: Vec<Lowered>,
 }
 
 pub struct Input<'a> {
@@ -44,6 +49,7 @@ pub fn compile(
     globals: &mut Globals,
     heap: &mut Heap,
     symbols: &mut Symbols,
+    code: &mut Code,
 ) -> Compile<Compiled> {
     let mut compiler = Compiler {
         source: input.source,
@@ -54,6 +60,7 @@ pub fn compile(
         symbols,
         functions: Vec::new(),
         tests: Vec::new(),
+        compiled: HashMap::new(),
     };
     compiler.declare_globals(&input.program.body, input.allow_redeclaration)?;
     compiler.functions.push(FunctionState::new(
@@ -66,9 +73,11 @@ pub fn compile(
     compiler.statements(&input.program.body, Use::Value)?;
     compiler.emit(Op::Return, span);
     let script = compiler.finish_function(0, 0);
+    let lowered = compiler.typed_functions(&input.program.body, code)?;
     Ok(Compiled {
         script,
         tests: compiler.tests,
+        lowered,
     })
 }
 
@@ -192,6 +201,8 @@ struct Compiler<'a> {
     /// The function being compiled comes last, after the ones around it.
     functions: Vec<FunctionState>,
     tests: Vec<(Name, Rc<Function>)>,
+    /// The functions with types, by the position of their declaration.
+    compiled: HashMap<u32, Rc<Function>>,
 }
 
 impl Compiler<'_> {
@@ -636,6 +647,12 @@ impl Compiler<'_> {
                 for field in &variant.fields {
                     field_types.push(self.resolve_type(field.ty.as_ref())?);
                 }
+                if variant.fields.iter().all(|f| f.ty.is_some()) {
+                    let names = variant.fields.iter().map(|f| f.ident.name.clone());
+                    let fields = names.zip(field_types.iter().copied()).collect();
+                    let fields = Rc::new(fields);
+                    self.globals.structs.insert(info.type_global, fields);
+                }
             }
             let fields = variant.fields.iter();
             let fields = fields.map(|f| self.symbols.intern(&f.ident.name));
@@ -678,6 +695,211 @@ impl Compiler<'_> {
         let index = types.len() as u32 - 1;
         self.emit(Op::Type(index), span);
         Ok(())
+    }
+
+    // --- Machine code ---
+
+    /// Prepares the functions with types to run as machine code.
+    fn typed_functions(&mut self, body: &Block, code: &mut Code) -> Compile<Vec<Lowered>> {
+        for stmt in &body.stmts {
+            if let StmtKind::Let {
+                pattern,
+                mutable: false,
+                value,
+                ..
+            } = &stmt.kind
+            {
+                if let PatternKind::Bind(name) = &pattern.kind {
+                    let constant = self.constant_value(value);
+                    let global = self.globals.modules[self.module].get_mut(name);
+                    if let (Some(constant), Some(global)) = (constant, global) {
+                        global.constant = Some(match (constant, global.ty) {
+                            (Constant::Int(n), TypeId::FLOAT) => Constant::Float(n as f64),
+                            _ => constant,
+                        });
+                    }
+                }
+            }
+        }
+        let mut candidates = Vec::new();
+        for stmt in &body.stmts {
+            match &stmt.kind {
+                StmtKind::Fn(decl) => self.candidate(decl, None, code, &mut candidates)?,
+                StmtKind::Type(owner) => {
+                    for method in &owner.methods {
+                        self.candidate(method, Some(owner), code, &mut candidates)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let types = &mut self.heap.types;
+        let mut lowered = lower(
+            self.source,
+            self.module,
+            self.globals,
+            types,
+            code,
+            &candidates,
+        );
+        for (result, candidate) in lowered.iter_mut().zip(&candidates) {
+            if result.problems.is_empty() {
+                let function = &self.compiled[&candidate.decl.span.start];
+                function.native.set(Some(result.id));
+            }
+            for (i, problem) in result.problems.iter().enumerate() {
+                if result.is_fast || problem.is_mistake {
+                    let is_mistake = problem.is_mistake;
+                    let mut problem = result.problems.swap_remove(i).diagnostic;
+                    if result.is_fast && !is_mistake {
+                        let note = format!("`{}` is a `fast` function", result.name);
+                        problem.message = format!("{}, but {note}", problem.message);
+                    }
+                    return Err(problem);
+                }
+            }
+        }
+        Ok(lowered)
+    }
+
+    /// Adds a function to the candidates if its parameters have types that
+    /// machine code can hold.
+    fn candidate<'b>(
+        &mut self,
+        decl: &'b FnDecl,
+        owner: Option<&TypeDecl>,
+        code: &mut Code,
+        candidates: &mut Vec<Candidate<'b>>,
+    ) -> Compile<()> {
+        let Some(ident) = &decl.name else {
+            return Ok(());
+        };
+        let name = &ident.name;
+        let info = owner.and_then(|owner| self.own_global(&owner.name.name).1);
+        let mut params = Vec::new();
+        let mut defaults = Vec::new();
+        for (i, param) in decl.params.iter().enumerate() {
+            let ty = match (&param.ty, &info) {
+                (Some(ty), _) => Some(self.resolve_type(Some(ty))?),
+                (None, Some(info)) if i == 0 && &*param.ident.name == "self" => {
+                    self.heap.types.add(named(info))
+                }
+                _ => None,
+            };
+            let ty = ty.filter(|&ty| is_native(ty, &self.heap.types, self.globals));
+            let Some(ty) = ty.filter(|_| param.pattern.is_none()) else {
+                if !decl.is_fast {
+                    return Ok(());
+                }
+                let message = match &param.ty {
+                    Some(_) => "machine code cannot hold values of this type".to_string(),
+                    None => format!(
+                        "`{name}` is a `fast` function, so `{}` needs a type",
+                        param.ident.name
+                    ),
+                };
+                let span = param.ty.as_ref().map_or(param.ident.span, |ty| ty.span);
+                let hint = "use `int`, `float`, `bool`, lists of them, or structs whose fields have such types";
+                return Err(self.error(span, message).with_hint(hint));
+            };
+            params.push((param.ident.name.clone(), ty));
+            if let Some(default) = &param.default {
+                defaults.push(self.constant_value(default));
+            }
+        }
+        let returns = match &decl.returns {
+            Some(ty) => Some(self.resolve_type(Some(ty))?),
+            None => None,
+        };
+        let has_types = decl.params.iter().any(|p| p.ty.is_some()) || decl.returns.is_some();
+        let fits = returns
+            .is_none_or(|ty| ty == TypeId::NIL || is_native(ty, &self.heap.types, self.globals));
+        if decl.is_generator || !fits || !(has_types || decl.is_fast) {
+            if decl.is_fast {
+                let message = match decl.is_generator {
+                    true => "a generator cannot be a `fast` function",
+                    false => "machine code cannot return values of this type",
+                };
+                let span = decl.returns.as_ref().map_or(ident.span, |ty| ty.span);
+                return Err(self.error(span, message));
+            }
+            return Ok(());
+        }
+        let id = code.functions.len() as FuncId;
+        code.functions.push(None);
+        let full_name: Name = match owner {
+            Some(owner) => format!("{}.{name}", owner.name.name).into(),
+            None => name.clone(),
+        };
+        match &info {
+            Some(info) => {
+                let key = (info.type_global, name.clone());
+                self.globals.native_methods.insert(key, id);
+            }
+            None => {
+                let (slot, _) = self.own_global(name);
+                self.globals.native_functions.insert(slot, id);
+            }
+        }
+        candidates.push(Candidate {
+            id,
+            decl,
+            name: full_name.clone(),
+            params: params.iter().map(|(_, ty)| *ty).collect(),
+            returns,
+        });
+        let callable = Callable {
+            name: full_name,
+            params,
+            defaults,
+            returns,
+        };
+        self.globals.callables.insert(id, callable);
+        Ok(())
+    }
+
+    /// Works out an expression that only consists of numbers, if it is simple.
+    fn constant_value(&self, expr: &Expr) -> Option<Constant> {
+        use ast::ExprKind as E;
+        use Constant::{Bool, Float, Int};
+        Some(match &expr.kind {
+            E::Int(n) => Int(*n),
+            E::Float(n) => Float(*n),
+            E::Bool(b) => Bool(*b),
+            E::Ident(name) => self.globals.lookup(self.module, name)?.constant?,
+            E::Neg(operand) => match self.constant_value(operand)? {
+                Int(n) => Int(n.checked_neg()?),
+                Float(n) => Float(-n),
+                Bool(_) => return None,
+            },
+            E::Binary(op, left, right) => {
+                let (left, right) = (self.constant_value(left)?, self.constant_value(right)?);
+                if let (Int(a), Int(b)) = (left, right) {
+                    return Some(match op {
+                        BinOp::Add => Int(a.checked_add(b)?),
+                        BinOp::Sub => Int(a.checked_sub(b)?),
+                        BinOp::Mul => Int(a.checked_mul(b)?),
+                        BinOp::Pow => Int(a.checked_pow(u32::try_from(b).ok()?)?),
+                        BinOp::Div if b != 0 => Float(a as f64 / b as f64),
+                        _ => return None,
+                    });
+                }
+                let number = |constant| match constant {
+                    Int(n) => Some(n as f64),
+                    Float(n) => Some(n),
+                    Bool(_) => None,
+                };
+                let (a, b) = (number(left)?, number(right)?);
+                Float(match op {
+                    BinOp::Add => a + b,
+                    BinOp::Sub => a - b,
+                    BinOp::Mul => a * b,
+                    BinOp::Div => a / b,
+                    _ => return None,
+                })
+            }
+            _ => return None,
+        })
     }
 
     // --- Statements ---
@@ -778,8 +1000,12 @@ impl Compiler<'_> {
             TypeExprKind::Optional(inner) => Ty::Optional(self.resolve_type(Some(inner))?),
             TypeExprKind::Name(path) => self.named_type(path)?,
         };
-        let id = self.heap.types.add(resolved);
-        id.ok_or_else(|| self.error(ty.span, "this program has too many types"))
+        let Some(id) = self.heap.types.add(resolved) else {
+            return Err(self.error(ty.span, "this program has too many types"));
+        };
+        let key = (self.module, ty.span.start);
+        self.globals.annotations.insert(key, id);
+        Ok(id)
     }
 
     fn named_type(&mut self, path: &TypePath) -> Compile<Ty> {
@@ -977,6 +1203,9 @@ impl Compiler<'_> {
         self.emit_return(end);
         let captures = self.f().captures.iter().map(|c| c.from).collect();
         let function = self.finish_function(required_params(&decl.params), decl.params.len());
+        if self.functions.len() == 1 && !decl.is_generator {
+            self.compiled.insert(decl.span.start, function.clone());
+        }
         Ok((function, captures))
     }
 
@@ -997,6 +1226,7 @@ impl Compiler<'_> {
             params: params as u32,
             locals: f.max_slot,
             is_generator: f.is_generator,
+            native: Cell::new(None),
             code: f.code,
             spans: f.spans,
             constants: f.constants,
