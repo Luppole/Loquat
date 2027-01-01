@@ -1,0 +1,4 @@
+match 1 {
+    x => x
+    1 => 2   # error: this arm can never be reached
+}

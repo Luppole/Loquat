@@ -1,0 +1,4 @@
+struct P(x, y)
+match P(1, 2) {
+    P(x) => x   # error: `P` has 2 fields, but this pattern lists 1
+}

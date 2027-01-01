@@ -1,0 +1,2 @@
+fn f() {   # error: this `{` is never closed
+    1

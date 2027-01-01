@@ -1,0 +1,2 @@
+let n = 1
+print("n: " + n)   # error: cannot add an int to a string, put values in text with "{value}"

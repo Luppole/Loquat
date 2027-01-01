@@ -1,0 +1,2 @@
+import "shapes"
+shapes.circel(1)   # error: did you mean `circle`?

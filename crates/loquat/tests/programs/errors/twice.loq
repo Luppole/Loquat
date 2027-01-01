@@ -1,0 +1,2 @@
+fn f() {}
+let f = 1   # error: `f` is declared twice

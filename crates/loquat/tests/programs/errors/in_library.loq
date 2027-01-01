@@ -1,0 +1,1 @@
+[1, 2].map(fn(x) => x + nil)   # error: cannot add nil to an int

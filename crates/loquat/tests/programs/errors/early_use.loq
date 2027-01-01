@@ -1,0 +1,2 @@
+print(x)   # error: used before it has a value
+let x = 1

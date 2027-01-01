@@ -1,0 +1,1 @@
+yield 1   # error: `yield` only works inside a function

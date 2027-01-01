@@ -1,0 +1,5 @@
+enum Light { Red, Yellow, Green }
+fn next(l) => match l {   # error: does not cover `Yellow`
+    Red => Green
+    Green => Red
+}

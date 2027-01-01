@@ -1,0 +1,2 @@
+let nan = 0.0 / 0.0
+sort([1.0, nan])   # error: `nan` has no order

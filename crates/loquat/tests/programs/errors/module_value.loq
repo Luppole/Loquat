@@ -1,0 +1,2 @@
+import "shapes"
+print(shapes)   # error: `shapes` is a module, not a value
