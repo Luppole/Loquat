@@ -470,9 +470,23 @@ impl Parser<'_> {
         self.functions.push(FunctionContext::default());
         self.expect("(")?;
         let (params, _) = self.list(")", |p| {
-            let ident = p.ident("a parameter name")?;
+            let start = p.span();
+            let is_pattern = p.at("[")
+                || p.at("{")
+                || matches!(p.peek(), Tok::Ident(name) if is_type_name(name));
+            let (ident, pattern) = if is_pattern {
+                let pattern = p.pattern()?;
+                let name = format!("argument at {}", start.start).into();
+                (Ident { name, span: start }, Some(pattern))
+            } else {
+                (p.ident("a parameter name")?, None)
+            };
             let default = if p.eat("=") { Some(p.expr()?) } else { None };
-            Ok(Param { ident, default })
+            Ok(Param {
+                ident,
+                pattern,
+                default,
+            })
         })?;
         for (i, param) in params.iter().enumerate() {
             let name = &param.ident.name;

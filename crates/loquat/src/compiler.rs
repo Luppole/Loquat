@@ -793,6 +793,12 @@ impl Compiler<'_> {
                 self.patch(passed);
             }
         }
+        for (i, param) in decl.params.iter().enumerate() {
+            if let Some(pattern) = &param.pattern {
+                self.emit(Op::GetLocal(i as u32), pattern.span);
+                self.bind_pattern(pattern, false)?;
+            }
+        }
         let end = Span {
             start: decl.body.span.end.saturating_sub(1),
             end: decl.body.span.end,
