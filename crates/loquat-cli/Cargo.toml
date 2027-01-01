@@ -12,3 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 loquat = { path = "../loquat" }
+loquat-jit = { path = "../loquat-jit" }
