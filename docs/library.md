@@ -118,7 +118,7 @@ print([4, 5] |> reduce(100, fn(total, x) => total - x))   # prints: 91
 | Method | Result |
 | --- | --- |
 | `xs.push(...)` | adds items at the end |
-| `xs.pop()` | removes the last item and gives it back, or `nil` |
+| `xs.pop()` | removes the last item and gives it back. The list must not be empty |
 | `xs.insert(i, x)` | puts an item at an index |
 | `xs.remove(i)` | removes the item at an index and gives it back |
 | `xs.extend(items)` | adds every item at the end |
