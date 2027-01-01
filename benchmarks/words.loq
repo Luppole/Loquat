@@ -1,0 +1,8 @@
+# Strings, maps and closures.
+let counts = {}
+for i in 0..600_000 {
+    let word = "w{i * 7919 % 5003}"
+    counts[word] = counts.get(word, 0) + 1
+}
+let top = counts.entries() |> sort(fn(e) => [-e[1], e[0]]) |> take(3)
+print(len(counts), top |> map(fn(e) => e.join(":")) |> join(" "))

@@ -1,0 +1,17 @@
+# Loops and list access.
+fn sieve(n) {
+    let prime = [true] * (n + 1)
+    var count = 0
+    for i in 2..=n {
+        if prime[i] {
+            count += 1
+            var j = i * i
+            while j <= n {
+                prime[j] = false
+                j += i
+            }
+        }
+    }
+    count
+}
+print(sieve(5_000_000))

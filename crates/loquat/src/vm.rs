@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use std::rc::Rc;
 
 use crate::ast::BinOp;
-use crate::bytecode::{CaptureFrom, Function, Op, TypeTemplate};
+use crate::bytecode::{CaptureFrom, Function, Op, Order, TypeTemplate};
 use crate::context::Context;
 use crate::diagnostic::{arity_message, suggest, Diagnostic, TraceEntry};
 use crate::map::Map;
@@ -47,7 +47,8 @@ struct Operators {
 }
 
 struct Frame {
-    function: Rc<Function>,
+    /// `None` while the frame is running, because [`Vm::execute`] holds it then.
+    function: Option<Rc<Function>>,
     closure: Option<ObjId>,
     /// The next instruction. Only up to date while another frame is running.
     ip: usize,
@@ -146,7 +147,7 @@ impl Vm {
         self.stack.clear();
         self.frames.clear();
         self.frames.push(Frame {
-            function: function.clone(),
+            function: Some(function.clone()),
             closure: None,
             ip: 0,
             base: 0,
@@ -183,7 +184,10 @@ impl Vm {
     fn unwind(&mut self, error: Value) -> Result<(), Diagnostic> {
         // `ip` is already past the instruction that failed.
         let found = self.frames.iter().enumerate().rev().find_map(|(i, frame)| {
-            let handler = frame.function.handler_for(frame.ip.saturating_sub(1))?;
+            let handler = frame
+                .function
+                .as_ref()?
+                .handler_for(frame.ip.saturating_sub(1))?;
             Some((i, handler))
         });
         let Some((index, handler)) = found else {
@@ -198,7 +202,7 @@ impl Vm {
         }
         let frame = &mut self.frames[index];
         frame.ip = handler.target as usize;
-        let locals = frame.function.locals as usize;
+        let locals = frame.function.as_ref().map_or(0, |f| f.locals as usize);
         self.stack
             .truncate(frame.base + locals + handler.height as usize);
         self.stack.push(error);
@@ -210,10 +214,13 @@ impl Vm {
             .frames
             .iter()
             .rev()
-            .map(|frame| TraceEntry {
-                function: frame.function.name.to_string(),
-                source: frame.function.source.clone(),
-                span: frame.function.spans[frame.ip.saturating_sub(1)],
+            .filter_map(|frame| {
+                let function = frame.function.as_ref()?;
+                Some(TraceEntry {
+                    function: function.name.to_string(),
+                    source: function.source.clone(),
+                    span: function.spans[frame.ip.saturating_sub(1)],
+                })
             })
             .collect();
         let mut message = None;
@@ -289,10 +296,13 @@ impl Vm {
     /// Runs until the first frame returns, or until an instruction fails.
     fn execute(&mut self) -> Step<Value> {
         // The running frame is kept in local variables, which is much faster.
-        let Some(frame) = self.frames.last() else {
+        // Its function is moved there and back, and never cloned.
+        let Some(frame) = self.frames.last_mut() else {
             return Ok(Value::Nil);
         };
-        let mut function = frame.function.clone();
+        let Some(mut function) = frame.function.take() else {
+            return Ok(Value::Nil);
+        };
         let mut ip = frame.ip;
         let mut base = frame.base;
 
@@ -303,26 +313,48 @@ impl Vm {
                 }
             };
         }
-        macro_rules! load {
+        // Continues with the newest frame, and evaluates to the function that
+        // was running before.
+        macro_rules! switch {
             () => {
-                if let Some(frame) = self.frames.last() {
-                    function = frame.function.clone();
-                    ip = frame.ip;
-                    base = frame.base;
+                match self.frames.last_mut() {
+                    Some(frame) => {
+                        ip = frame.ip;
+                        base = frame.base;
+                        let next = frame.function.take();
+                        next.map(|next| std::mem::replace(&mut function, next))
+                    }
+                    None => None,
                 }
             };
         }
-        // Unwraps a result, and saves the position first if it is an error.
+        // Unwraps a result. If it is an error, first saves the running frame.
         macro_rules! check {
             ($result:expr) => {
                 match $result {
                     Ok(value) => value,
                     Err(fault) => {
-                        save!();
+                        if let Some(frame) = self.frames.last_mut() {
+                            frame.ip = ip;
+                            frame.function = Some(function);
+                        }
                         return Err(fault.into());
                     }
                 }
             };
+        }
+        // Runs something that may push a frame, and evaluates to whether it did.
+        macro_rules! enter {
+            ($called:expr) => {{
+                save!();
+                let entered = check!($called);
+                if entered {
+                    let caller = switch!();
+                    let below = self.frames.len() - 2;
+                    self.frames[below].function = caller;
+                }
+                entered
+            }};
         }
         macro_rules! collect_if_needed {
             () => {
@@ -344,11 +376,42 @@ impl Vm {
                 match fast {
                     Some(value) => self.replace2(value),
                     None => {
-                        save!();
-                        if self.slow_arithmetic($op)? {
-                            load!();
-                        }
+                        enter!(self.slow_arithmetic($op));
                     }
+                }
+            }};
+        }
+        // The same with the right operand in a local.
+        macro_rules! local_arithmetic {
+            ($slot:expr, $ints:expr, $floats:expr, $op:expr) => {{
+                let right = self.stack[base + $slot as usize];
+                let fast = match (self.peek(0), right) {
+                    (Value::Int(a), Value::Int(b)) => $ints(a, b).map(Value::Int),
+                    (Value::Float(a), Value::Float(b)) => {
+                        Some(Value::float($floats(a.get(), b.get())))
+                    }
+                    _ => None,
+                };
+                if let (Some(value), Some(top)) = (fast, self.stack.last_mut()) {
+                    *top = value;
+                } else {
+                    self.push(right);
+                    enter!(self.slow_arithmetic($op));
+                }
+            }};
+        }
+        macro_rules! skip_if {
+            ($order:expr, $left:expr, $right:expr) => {{
+                let (left, right) = ($left, $right);
+                let accepted = match (left, right) {
+                    (Value::Int(a), Value::Int(b)) => $order.accepts(&a, &b),
+                    (Value::Float(a), Value::Float(b)) => $order.accepts(&a.get(), &b.get()),
+                    _ => check!(self.ordered($order, left, right)),
+                };
+                if accepted {
+                    ip += 1;
+                } else {
+                    unlikely();
                 }
             }};
         }
@@ -373,6 +436,7 @@ impl Vm {
                 let len = self.stack.len();
                 self.stack.truncate(len - 2);
                 if !result {
+                    unlikely();
                     ip = $target as usize;
                 }
             }};
@@ -463,12 +527,18 @@ impl Vm {
                         *top = value;
                     } else {
                         self.push(Value::Int(n));
-                        save!();
                         let op = if is_add { BinOp::Add } else { BinOp::Sub };
-                        if self.slow_arithmetic(op)? {
-                            load!();
-                        }
+                        enter!(self.slow_arithmetic(op));
                     }
+                }
+                Op::AddLocal(slot) => {
+                    local_arithmetic!(slot, i64::checked_add, |a, b| a + b, BinOp::Add)
+                }
+                Op::SubLocal(slot) => {
+                    local_arithmetic!(slot, i64::checked_sub, |a, b| a - b, BinOp::Sub)
+                }
+                Op::MulLocal(slot) => {
+                    local_arithmetic!(slot, i64::checked_mul, |a, b| a * b, BinOp::Mul)
                 }
                 Op::IncLocal { slot, by } => {
                     let at = base + slot as usize;
@@ -531,11 +601,13 @@ impl Vm {
                 }
                 Op::JumpIfFalse(target) => {
                     if !self.pop().is_truthy() {
+                        unlikely();
                         ip = target as usize;
                     }
                 }
                 Op::JumpIfTrue(target) => {
                     if self.pop().is_truthy() {
+                        unlikely();
                         ip = target as usize;
                     }
                 }
@@ -543,11 +615,13 @@ impl Vm {
                     if self.peek(0).is_truthy() {
                         self.pop();
                     } else {
+                        unlikely();
                         ip = target as usize;
                     }
                 }
                 Op::Or(target) => {
                     if self.peek(0).is_truthy() {
+                        unlikely();
                         ip = target as usize;
                     } else {
                         self.pop();
@@ -556,6 +630,7 @@ impl Vm {
                 Op::JumpIfNotEq(target) | Op::JumpIfNotNe(target) => {
                     let (b, a) = (self.pop(), self.pop());
                     if self.cx.equals(a, b) != matches!(op, Op::JumpIfNotEq(_)) {
+                        unlikely();
                         ip = target as usize;
                     }
                 }
@@ -564,13 +639,20 @@ impl Vm {
                 Op::JumpIfNotGt(to) => jump_unless!(to, i64::gt, f64::gt, Ordering::is_gt),
                 Op::JumpIfNotGe(to) => jump_unless!(to, i64::ge, f64::ge, Ordering::is_ge),
 
+                Op::SkipIfLocals { order, left, right } => {
+                    let right = self.stack[base + right as usize];
+                    skip_if!(order, self.stack[base + left as usize], right);
+                }
+                Op::SkipIfInt { order, left, right } => {
+                    let right = Value::Int(i64::from(right));
+                    skip_if!(order, self.stack[base + left as usize], right);
+                }
+
                 Op::Call(args) => {
                     let args = args as usize;
                     let callee = self.peek(args);
-                    save!();
                     let first = self.stack.len() - args;
-                    if self.call(callee, first, first - 1)? {
-                        load!();
+                    if enter!(self.call(callee, first, first - 1)) {
                         collect_if_needed!();
                     }
                 }
@@ -579,16 +661,14 @@ impl Vm {
                     let callee = self.peek(args);
                     save!();
                     let first = self.stack.len() - args;
-                    if self.call(callee, first, first - 1)? {
+                    if check!(self.call(callee, first, first - 1)) {
                         self.drop_caller();
-                        load!();
+                        switch!();
                         collect_if_needed!();
                     }
                 }
                 Op::Invoke { args, name } => {
-                    save!();
-                    if self.invoke(name, args as usize)? {
-                        load!();
+                    if enter!(self.invoke(name, args as usize)) {
                         collect_if_needed!();
                     }
                 }
@@ -601,7 +681,7 @@ impl Vm {
                     if self.frames.is_empty() {
                         return Ok(value);
                     }
-                    load!();
+                    switch!();
                     match frame.resumed {
                         None => self.push(value),
                         Some(Resumed { generator, by }) => {
@@ -618,12 +698,11 @@ impl Vm {
                 Op::Yield => {
                     save!();
                     self.pause_generator();
-                    load!();
+                    switch!();
                 }
                 Op::Throw => {
                     let value = self.pop();
-                    save!();
-                    return Err(Box::new(Fault::Thrown(value)));
+                    check!(Err(Box::new(Fault::Thrown(value))));
                 }
                 Op::Closure(i) => {
                     let (inner, captures) = &function.functions[i as usize];
@@ -685,22 +764,58 @@ impl Vm {
                     let text = self.cx.heap.alloc_str(text);
                     self.push(text);
                 }
-                Op::GetField(name) => {
-                    let value = check!(self.field(self.peek(0), name));
+                Op::FieldOfLocal { slot, hint, name } => {
+                    let target = self.stack[base + slot as usize];
+                    let value = match self.hinted_field(target, hint, name) {
+                        Some(value) => value,
+                        None => check!(self.field(target, name)),
+                    };
+                    self.push(value);
+                }
+                Op::GetField { hint, name } => {
+                    let target = self.peek(0);
+                    let value = match self.hinted_field(target, hint, name) {
+                        Some(value) => value,
+                        None => check!(self.field(target, name)),
+                    };
                     self.pop();
                     self.push(value);
                 }
-                Op::SetField(name) => {
-                    check!(self.set_field(self.peek(1), name, self.peek(0)));
+                Op::SetField { hint, name } => {
+                    check!(self.set_field(self.peek(1), hint, name, self.peek(0)));
                     self.pop();
                     self.pop();
                 }
+                Op::IndexByLocal(slot) => {
+                    let index = self.stack[base + slot as usize];
+                    let value = match self.quick_item(self.peek(0), index) {
+                        Some(value) => value,
+                        None => check!(self.index(self.peek(0), index)),
+                    };
+                    self.pop();
+                    self.push(value);
+                }
                 Op::GetIndex => {
-                    let value = check!(self.index(self.peek(1), self.peek(0)));
+                    let (target, index) = (self.peek(1), self.peek(0));
+                    let value = match self.quick_item(target, index) {
+                        Some(value) => value,
+                        None => check!(self.index(target, index)),
+                    };
                     self.replace2(value);
                 }
                 Op::SetIndex => {
-                    check!(self.set_index(self.peek(2), self.peek(1), self.peek(0)));
+                    let (target, index, value) = (self.peek(2), self.peek(1), self.peek(0));
+                    let quick = match (target, index) {
+                        (Value::Obj(id), Value::Int(i)) => match self.cx.heap.get_mut(id) {
+                            Obj::List(items) => items.get_mut(i as usize),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    match quick {
+                        Some(item) => *item = value,
+                        None => check!(self.set_index(target, index, value)),
+                    }
                     let len = self.stack.len();
                     self.stack.truncate(len - 3);
                 }
@@ -725,6 +840,18 @@ impl Vm {
                     else {
                         unreachable!("`Iterate` prepares both slots");
                     };
+                    if let (Obj::Range(range), false) = (self.cx.heap.get(id), pair) {
+                        // The most common loop of all.
+                        if position < range.len() {
+                            let item = Value::Int(range.start + position);
+                            self.stack[at + 1] = Value::Int(position + 1);
+                            self.push(item);
+                        } else {
+                            unlikely();
+                            ip = exit as usize;
+                        }
+                        continue;
+                    }
                     let mut next_position = position + 1;
                     let mut key = Value::Int(position);
                     let item = match self.cx.heap.get(id) {
@@ -756,10 +883,8 @@ impl Vm {
                             })
                         }
                         Obj::Generator(_) => {
-                            save!();
-                            if self.resume(id, ResumedBy::Loop, self.stack.len())? {
-                                load!();
-                            } else {
+                            let ret = self.stack.len();
+                            if !enter!(self.resume(id, ResumedBy::Loop, ret)) {
                                 ip = exit as usize;
                             }
                             continue;
@@ -774,7 +899,10 @@ impl Vm {
                             }
                             self.push(item);
                         }
-                        None => ip = exit as usize,
+                        None => {
+                            unlikely();
+                            ip = exit as usize;
+                        }
                     }
                 }
 
@@ -949,7 +1077,7 @@ impl Vm {
                     return Ok(false);
                 }
                 self.frames.push(Frame {
-                    function,
+                    function: Some(function),
                     closure: Some(id),
                     ip: 0,
                     base: first,
@@ -1102,7 +1230,7 @@ impl Vm {
             unreachable!("expected a closure");
         };
         self.frames.push(Frame {
-            function: function.clone(),
+            function: Some(function.clone()),
             closure: Some(closure),
             ip,
             base,
@@ -1134,7 +1262,7 @@ impl Vm {
             let caller = self
                 .frames
                 .last()
-                .map(|f| (f.base, f.function.code[f.ip - 1]));
+                .and_then(|f| Some((f.base, f.function.as_ref()?.code[f.ip - 1])));
             if let Some((base, Op::Next { pair, slot, .. })) = caller {
                 let at = base + slot as usize + 1;
                 let position = self.stack[at];
@@ -1197,6 +1325,29 @@ impl Vm {
         }
     }
 
+    /// Finds a field at the position where the compiler expects it.
+    #[inline(always)]
+    fn hinted_field(&self, value: Value, hint: u8, name: Symbol) -> Option<Value> {
+        let Value::Obj(id) = value else { return None };
+        let Obj::Instance { ty, fields } = self.cx.heap.get(id) else {
+            return None;
+        };
+        let found = self.cx.heap.ty(*ty).fields.get(usize::from(hint));
+        (found == Some(&name)).then(|| fields[usize::from(hint)])
+    }
+
+    /// Finds an item of a list, unless the index counts from the end.
+    #[inline(always)]
+    fn quick_item(&self, target: Value, index: Value) -> Option<Value> {
+        let (Value::Obj(id), Value::Int(i)) = (target, index) else {
+            return None;
+        };
+        match self.cx.heap.get(id) {
+            Obj::List(items) => items.get(i as usize).copied(),
+            _ => None,
+        }
+    }
+
     fn field(&mut self, value: Value, name: Symbol) -> Step<Value> {
         if let Some(found) = self.entry(value, name) {
             return Ok(found);
@@ -1226,14 +1377,21 @@ impl Vm {
         Err(self.no_member(value, name).into())
     }
 
-    fn set_field(&mut self, target: Value, name: Symbol, value: Value) -> Step<()> {
+    fn set_field(&mut self, target: Value, hint: u8, name: Symbol, value: Value) -> Step<()> {
         let Value::Obj(id) = target else {
             return Err(format!("cannot set a field of {}", self.cx.a(target)).into());
         };
         let field = match self.cx.heap.get(id) {
             Obj::Instance { ty, .. } => {
                 let ty = self.cx.heap.ty(*ty);
-                match ty.fields.iter().position(|&f| f == name) {
+                let hint = usize::from(hint);
+                let is_right = ty.fields.get(hint) == Some(&name);
+                let index = if is_right {
+                    Some(hint)
+                } else {
+                    ty.fields.iter().position(|&f| f == name)
+                };
+                match index {
                     Some(index) => index,
                     None => return Err(self.no_member(target, name).into()),
                 }
@@ -1489,6 +1647,17 @@ impl Vm {
         Ok(Some(heap.alloc_list(items)))
     }
 
+    #[cold]
+    fn ordered(&self, order: Order, a: Value, b: Value) -> Step<bool> {
+        let op = match order {
+            Order::Less => BinOp::Lt,
+            Order::LessOrEqual => BinOp::Le,
+            Order::Greater => BinOp::Gt,
+            Order::GreaterOrEqual => BinOp::Ge,
+        };
+        self.compares(op, a, b)
+    }
+
     fn compares(&self, op: BinOp, a: Value, b: Value) -> Step<bool> {
         Ok(match op {
             BinOp::Eq => self.cx.equals(a, b),
@@ -1570,6 +1739,13 @@ impl Vm {
         }
     }
 }
+
+/// Keeps the compiler from turning a jump into a conditional move. The processor
+/// can guess which way a jump goes and run ahead. With a conditional move it has
+/// to wait for the condition before it knows the next instruction.
+#[cold]
+#[inline(never)]
+fn unlikely() {}
 
 /// Division that rounds down, so that `a == a // b * b + a % b`.
 fn floor_div(a: i64, b: i64) -> Option<i64> {

@@ -52,6 +52,10 @@ pub enum Op {
         slot: u16,
         by: i32,
     },
+    /// Like `Add` and so on, with a local on the right.
+    AddLocal(u32),
+    SubLocal(u32),
+    MulLocal(u32),
     Neg,
     Not,
     Eq,
@@ -79,6 +83,19 @@ pub enum Op {
     JumpIfNotLe(u32),
     JumpIfNotGt(u32),
     JumpIfNotGe(u32),
+    /// Compares two locals, and skips the next instruction if the result is
+    /// true. That instruction is a jump, so together they are one test.
+    SkipIfLocals {
+        order: Order,
+        left: u16,
+        right: u32,
+    },
+    /// The same for a local and a constant.
+    SkipIfInt {
+        order: Order,
+        left: u16,
+        right: i32,
+    },
 
     Call(u32),
     /// A call in tail position, which replaces the current frame.
@@ -104,9 +121,23 @@ pub enum Op {
     },
     /// Joins values into a string.
     Interpolate(u32),
-    GetField(Symbol),
-    SetField(Symbol),
+    GetField {
+        hint: u8,
+        name: Symbol,
+    },
+    SetField {
+        hint: u8,
+        name: Symbol,
+    },
+    /// Pushes a field of a local.
+    FieldOfLocal {
+        slot: u16,
+        hint: u8,
+        name: Symbol,
+    },
     GetIndex,
+    /// Replaces the top value with its item at the index in a local.
+    IndexByLocal(u32),
     SetIndex,
     Type(u32),
 
@@ -172,6 +203,29 @@ pub enum Op {
     AssertCompare(BinOp),
     /// Pops a message, and fails with it.
     AssertFail,
+}
+
+const _: () = assert!(std::mem::size_of::<Op>() == 8);
+
+/// An order that a comparison accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+}
+
+impl Order {
+    #[inline(always)]
+    pub fn accepts<T: PartialOrd>(self, a: &T, b: &T) -> bool {
+        match self {
+            Order::Less => a < b,
+            Order::LessOrEqual => a <= b,
+            Order::Greater => a > b,
+            Order::GreaterOrEqual => a >= b,
+        }
+    }
 }
 
 /// A range of instructions whose errors are handled at `target`.
@@ -262,8 +316,17 @@ impl Function {
             let _ = write!(out, "{i:04} {shown:>4}  ");
             let text = match *op {
                 Op::Const(c) => format!("Const {}", show(self.constants[c as usize])),
-                Op::GetField(s) => format!("GetField .{}", symbols.name(s)),
-                Op::SetField(s) => format!("SetField .{}", symbols.name(s)),
+                Op::GetField { name, .. } => format!("GetField .{}", symbols.name(name)),
+                Op::SetField { name, .. } => format!("SetField .{}", symbols.name(name)),
+                Op::FieldOfLocal { slot, name, .. } => {
+                    format!("FieldOfLocal {slot} .{}", symbols.name(name))
+                }
+                Op::SkipIfLocals { order, left, right } => {
+                    format!("SkipIf local {left} {order:?} local {right}")
+                }
+                Op::SkipIfInt { order, left, right } => {
+                    format!("SkipIf local {left} {order:?} {right}")
+                }
                 Op::Invoke { args, name } => {
                     format!("Invoke .{} with {args} args", symbols.name(name))
                 }
