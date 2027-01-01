@@ -26,6 +26,7 @@ pub mod compiler;
 pub mod context;
 pub mod diagnostic;
 mod engine;
+mod format;
 pub mod globals;
 pub mod heap;
 mod host;
@@ -39,4 +40,5 @@ pub mod vm;
 
 pub use diagnostic::{Diagnostic, Source};
 pub use engine::{Engine, TestResult};
+pub use format::format;
 pub use host::Host;
