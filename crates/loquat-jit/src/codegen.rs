@@ -4,6 +4,8 @@
 //! call the caller looks at the first, and returns too if the call failed.
 //! Code for errors is marked as cold, which keeps it away from the loops.
 
+mod ranges;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -21,6 +23,8 @@ use loquat::types::TypeId;
 
 use crate::helpers::{self, Error, Helper};
 use crate::{is_object, roots, Effects, Jit};
+
+use ranges::{Copies, Proven};
 
 /// The types of the machine values that hold a value of a program. An object is
 /// its position on the heap and its address.
@@ -196,6 +200,8 @@ impl Jit {
                 inlined: 0,
                 known: Known::default(),
                 aliases: HashMap::new(),
+                copies: Copies::default(),
+                proven: Proven::default(),
                 is_cold: false,
                 effects: compiled.effects,
                 context: params[0],
@@ -293,6 +299,9 @@ struct Generator<'a, 'b> {
     known: Known,
     /// What the parameters of functions inside this one stand for.
     aliases: HashMap<VarId, Path>,
+    copies: Copies,
+    /// What was checked before the current loop.
+    proven: Proven,
     /// Whether the code being written is unlikely to run.
     is_cold: bool,
     effects: Effects,
@@ -758,6 +767,14 @@ impl<'a> Generator<'a, '_> {
                     return Val::Scalar(power);
                 }
                 let (a, b) = (self.scalar(left), self.scalar(right));
+                if self.is_proven(expr) {
+                    return Val::Scalar(match op {
+                        BinOp::Add => self.b.ins().iadd(a, b),
+                        BinOp::Sub => self.b.ins().isub(a, b),
+                        BinOp::Mul => self.b.ins().imul(a, b),
+                        _ => unreachable!("only these are ever proven"),
+                    });
+                }
                 let divisor = match right.kind {
                     ExprKind::Int(n) => Some(n),
                     _ => None,
@@ -773,6 +790,10 @@ impl<'a> Generator<'a, '_> {
             }
             ExprKind::Index(list, index) => {
                 let place = match self.hoisted_items(list, index) {
+                    Some(items) if self.is_proven(expr) => {
+                        let index = self.scalar(index);
+                        self.item_place(items.0, index, expr.ty)
+                    }
                     Some(items) => {
                         self.fail_if_missing(list, items, &[index]);
                         let index = self.scalar(index);
@@ -816,6 +837,7 @@ impl<'a> Generator<'a, '_> {
                     _ => last,
                 }
             }
+            ExprKind::If(..) if self.is_proven(expr) => Val::Nil,
             ExprKind::If(condition, then, otherwise) => {
                 self.if_expr(expr, condition, then, otherwise.as_deref())
             }
@@ -831,7 +853,8 @@ impl<'a> Generator<'a, '_> {
                 op,
                 value,
             } => {
-                self.set_index(list, index, *op, value, span);
+                let is_proven = self.is_proven(expr);
+                self.set_index(list, index, *op, value, is_proven, span);
                 Val::Nil
             }
             ExprKind::SetField {
@@ -884,13 +907,18 @@ impl<'a> Generator<'a, '_> {
                     self.fail_if(overflow, Error::Overflow, None, end.span);
                     end_value = after;
                 }
+                let counts_up = match step.as_deref().map(|step| &step.kind) {
+                    None => true,
+                    Some(ExprKind::Int(step)) => *step > 0,
+                    _ => false,
+                };
                 let step = step.as_deref().map(|step| {
                     let value = self.scalar(step);
                     let zero = self.b.ins().icmp_imm_s(IntCC::Equal, value, 0);
                     self.fail_if(zero, Error::DivisionByZero, None, step.span);
                     self.b.ins().iabs(value)
                 });
-                self.for_range(*var, start_value, end_value, step, body);
+                self.for_range(*var, start_value, end_value, step, counts_up, body);
                 Val::Nil
             }
             ExprKind::ForList {
@@ -995,13 +1023,38 @@ impl<'a> Generator<'a, '_> {
         start: Value,
         end: Value,
         step: Option<Value>,
+        counts_up: bool,
         body: &'a Expr,
     ) {
-        let (top, next, exit) = (self.block(), self.block(), self.block());
+        let (top, exit) = (self.block(), self.block());
         self.set_var(var, Val::Scalar(start));
         let before = self.hoist(&[body], &[var]);
         let runs = self.b.ins().icmp(IntCC::SignedLessThan, start, end);
         self.branch(runs, top, exit);
+        self.b.switch_to_block(top);
+        let proof = if counts_up {
+            self.prove(body, var, start, end)
+        } else {
+            None
+        };
+        if let Some((all, proven)) = proof {
+            let (unchecked, checked) = (self.block(), self.block());
+            self.branch(all, unchecked, checked);
+            self.b.switch_to_block(unchecked);
+            let outer = std::mem::replace(&mut self.proven, proven);
+            self.rounds(var, end, step, body, exit);
+            self.proven = outer;
+            self.b.switch_to_block(checked);
+        }
+        self.rounds(var, end, step, body, exit);
+        self.b.switch_to_block(exit);
+        self.known = before;
+    }
+
+    /// The rounds of a loop that has at least one.
+    fn rounds(&mut self, var: VarId, end: Value, step: Option<Value>, body: &'a Expr, exit: Block) {
+        let (top, next) = (self.block(), self.block());
+        self.b.ins().jump(top, &[]);
         self.b.switch_to_block(top);
         self.loop_body(body, next, exit);
         self.b.switch_to_block(next);
@@ -1022,8 +1075,6 @@ impl<'a> Generator<'a, '_> {
         self.set_var(var, Val::Scalar(after));
         let runs = self.b.ins().icmp(IntCC::SignedLessThan, after, end);
         self.branch(runs, top, exit);
-        self.b.switch_to_block(exit);
-        self.known = before;
     }
 
     /// If the list can change during the loop, its length is read every time.
@@ -1575,6 +1626,8 @@ impl<'a> Generator<'a, '_> {
             let var = (frame.base + var) as VarId;
             self.aliases.extend(path.map(|path| (var, path)));
         }
+        let copy = self.copies.current;
+        self.copies.current = self.copies.number(copy, expr);
         let caller = std::mem::replace(&mut self.frame, frame);
         for (var, &value) in values.iter().enumerate() {
             self.set_var(var as VarId, value);
@@ -1582,6 +1635,7 @@ impl<'a> Generator<'a, '_> {
         let value = self.expr(&function.body);
         self.return_value(value);
         self.frame = caller;
+        self.copies.current = copy;
         self.callers.pop();
         self.b.switch_to_block(done);
         self.unflatten(function.returns, &results)
@@ -1820,6 +1874,7 @@ impl<'a> Generator<'a, '_> {
         index: &'a Expr,
         op: Option<BinOp>,
         value: &'a Expr,
+        is_proven: bool,
         span: Span,
     ) {
         let item = match self.layout(list.ty) {
@@ -1827,17 +1882,25 @@ impl<'a> Generator<'a, '_> {
             _ => return,
         };
         if let Some(items) = self.hoisted_items(list, index) {
-            self.fail_if_missing(list, items, &[index, value]);
+            if !is_proven {
+                self.fail_if_missing(list, items, &[index, value]);
+            }
             // The list cannot move during this loop, so its item can't either.
             let index = self.scalar(index);
             let new = match op {
                 None => {
                     let value = self.expr(value);
-                    let place = self.hoisted_place(list, items, index, item, span);
+                    let place = match is_proven {
+                        true => self.item_place(items.0, index, item),
+                        false => self.hoisted_place(list, items, index, item, span),
+                    };
                     return self.write(place, value);
                 }
                 Some(op) => {
-                    let place = self.hoisted_place(list, items, index, item, span);
+                    let place = match is_proven {
+                        true => self.item_place(items.0, index, item),
+                        false => self.hoisted_place(list, items, index, item, span),
+                    };
                     let Val::Scalar(old) = self.read(place, item) else {
                         unreachable!("only numbers have operators here");
                     };
