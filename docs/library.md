@@ -67,7 +67,7 @@ print(pi |> fixed(2), ord("a"), chr(98))   # prints: 3.14 97 b
 | `seed(n)` | makes the random numbers that follow repeatable |
 | `bit_and(a, b)` `bit_or(a, b)` `bit_xor(a, b)` | bitwise operations |
 | `shift_left(a, n)` `shift_right(a, n)` | shifts the bits |
-| `pi` | 3.141592653589793 |
+| `pi` `inf` `nan` | 3.141592653589793, infinity, and the result of `0.0 / 0.0` |
 
 ```loq
 print(round(2.5), round(pi, 4), floor(-2.5))   # prints: 3 3.1416 -3
