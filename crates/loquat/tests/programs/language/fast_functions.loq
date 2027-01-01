@@ -1,0 +1,36 @@
+let G = 2 * pi
+struct V(x: float, y: float) {
+    fn +(self, o: V) -> V => V(self.x + o.x, self.y + o.y)
+    fn dot(self, o: V) -> float => self.x * o.x + self.y * o.y
+}
+fast fn fib(n: int) -> int => if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+fast fn sieve(n: int) -> int {
+    let prime = [true] * (n + 1)
+    var count = 0
+    for i in 2..=n {
+        if prime[i] {
+            count += 1
+            for j in (i * i..=n).step(i) { prime[j] = false }
+        }
+    }
+    count
+}
+fast fn matmul(a: [[float]], b: [[float]]) -> [[float]] {
+    let n = len(a)
+    var out = []
+    for i in 0..n {
+        let row = [0.0] * n
+        for j in 0..n {
+            var s = 0.0
+            for k in 0..n { s += a[i][k] * b[k][j] }
+            row[j] = s * G
+        }
+        out.push(row)
+    }
+    out
+}
+fast fn vec(n: int) { var v = V(0, 0); for i in 0..n { v = v + V(i, 1) }; v.dot(v) }
+
+print(fib(15), sieve(100))   # prints: 610 25
+print(matmul([[1, 0], [0, 1]], [[1, 2], [3, 4]])[1][0] / G)   # prints: 3.0
+print(vec(4))   # prints: 52.0

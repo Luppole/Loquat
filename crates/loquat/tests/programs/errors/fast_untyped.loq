@@ -1,0 +1,1 @@
+fast fn f(x) => x   # error: `f` is a `fast` function, so `x` needs a type

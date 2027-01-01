@@ -213,7 +213,14 @@ impl Engine {
             allow_redeclaration,
         };
         let cx = &mut self.vm.cx;
-        compiler::compile(&input, &mut self.globals, &mut cx.heap, &mut cx.symbols)
+        let code = &mut self.vm.code;
+        compiler::compile(
+            &input,
+            &mut self.globals,
+            &mut cx.heap,
+            &mut cx.symbols,
+            code,
+        )
     }
 
     /// Compiles the modules that a program imports, unless that happened before.

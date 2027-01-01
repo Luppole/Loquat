@@ -1,0 +1,1 @@
+fn f(x: int) -> int => x / 2   # error: the result of `f` must be an int, found a float

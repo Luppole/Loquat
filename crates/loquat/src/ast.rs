@@ -66,6 +66,8 @@ pub struct FnDecl {
     pub returns: Option<TypeExpr>,
     pub body: Block,
     pub is_generator: bool,
+    /// Declared with `fast fn`, so it has to run as machine code.
+    pub is_fast: bool,
     /// Names mentioned by functions nested in this one. A `var` whose name is
     /// in this set might be shared with a closure, so it has to live on the
     /// heap.

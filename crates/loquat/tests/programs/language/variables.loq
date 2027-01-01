@@ -28,3 +28,7 @@ let block = { let t = 2; t * t }
 print(size, block, if false { 1 })   # prints: big 4 nil
 # Temporaries survive blocks in the middle of an expression.
 print(1 + { let z = 2; z * 10 } + 3)   # prints: 24
+
+# A name in capitals is a variable here, and not a type.
+let LIMIT = 100
+print(LIMIT)   # prints: 100

@@ -265,6 +265,14 @@ impl Parser<'_> {
                 let name = self.ident("a function name")?;
                 StmtKind::Fn(self.fn_rest(Some(name), start)?)
             }
+            _ if self.at_fast() => {
+                self.advance();
+                self.advance();
+                let name = self.ident("a function name")?;
+                let mut decl = self.fn_rest(Some(name), start)?;
+                decl.is_fast = true;
+                StmtKind::Fn(decl)
+            }
             Tok::Keyword(Keyword::Struct) => self.struct_statement()?,
             Tok::Keyword(Keyword::Enum) => self.enum_statement()?,
             Tok::Keyword(Keyword::Import) => self.import_statement()?,
@@ -287,9 +295,19 @@ impl Parser<'_> {
         })
     }
 
+    /// `fast` is only special in front of `fn`, so it can still be a name.
+    fn at_fast(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(name) if &**name == "fast")
+            && self.peek_at(1) == &Tok::Keyword(Keyword::Fn)
+    }
+
     fn let_statement(&mut self, mutable: bool) -> Parse<StmtKind> {
         self.advance();
-        let pattern = self.pattern()?;
+        let mut pattern = self.pattern()?;
+        // `let MAX = 100` declares a variable. It does not compare with a type.
+        if let PatternKind::Variant(TypePath { module: None, name }, None) = &pattern.kind {
+            pattern.kind = PatternKind::Bind(name.name.clone());
+        }
         let ty = self.annotation()?;
         if !self.at("=") {
             let error = self.unexpected("`=`");
@@ -514,6 +532,10 @@ impl Parser<'_> {
         let mut methods: Vec<FnDecl> = Vec::new();
         while !self.eat("}") {
             let start = self.span();
+            let is_fast = self.at_fast();
+            if is_fast {
+                self.advance();
+            }
             if !self.at_keyword(Keyword::Fn) {
                 return Err(self.unexpected("a method or `}`"));
             }
@@ -532,7 +554,9 @@ impl Parser<'_> {
                 let message = format!("the method `{}` is declared twice", name.name);
                 return Err(self.error(name.span, message));
             }
-            methods.push(self.fn_rest(Some(name), start)?);
+            let mut method = self.fn_rest(Some(name), start)?;
+            method.is_fast = is_fast;
+            methods.push(method);
             self.skip_semicolons();
         }
         Ok(methods)
@@ -639,6 +663,7 @@ impl Parser<'_> {
             returns: signature.returns,
             body,
             is_generator: context.has_yield,
+            is_fast: false,
             inner_names: context.inner_names,
             span: signature.start.to(self.previous_span()),
         })

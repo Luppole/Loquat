@@ -1,0 +1,2 @@
+fn f() -> float => half("a")   # error: `x` must be a float, found a string
+fn half(x: float) -> float => x / 2

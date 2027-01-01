@@ -1,5 +1,6 @@
 //! The instructions that the compiler emits and the virtual machine runs.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
@@ -303,6 +304,8 @@ pub struct Function {
     pub params: u32,
     pub locals: u32,
     pub is_generator: bool,
+    /// The typed form of the function, if it can run as machine code.
+    pub native: Cell<Option<u32>>,
     pub code: Vec<Op>,
     /// The source of each instruction.
     pub spans: Vec<Span>,
