@@ -1,0 +1,10 @@
+# Allocation, pattern matching and garbage collection.
+enum Tree { Leaf, Node(left, right) }
+fn build(depth) => if depth == 0 { Leaf } else { Node(build(depth - 1), build(depth - 1)) }
+fn size(tree) => match tree {
+    Leaf => 1
+    Node(left, right) => 1 + size(left) + size(right)
+}
+var total = 0
+for _ in 0..40 { total += size(build(15)) }
+print(total)
