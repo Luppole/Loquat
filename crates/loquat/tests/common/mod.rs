@@ -166,7 +166,7 @@ pub fn check_standard_modules(set_up: SetUp) {
         let results = engine.run_tests(&Source::new(name, text));
         let results = results.unwrap_or_else(|error| panic!("{}", error.render(false)));
         assert!(!results.is_empty());
-        for error in results.iter().filter_map(|result| result.error.as_ref()) {
+        if let Some(error) = results.iter().find_map(|result| result.error.as_ref()) {
             panic!("{}", error.render(false));
         }
     }
