@@ -125,7 +125,7 @@ The code in these documents runs as part of the tests, so it works as shown.
 
 ## Playground
 
-The interpreter also compiles to WebAssembly, 173 KB when compressed. The
+The interpreter also compiles to WebAssembly, 236 KB when compressed. The
 playground runs programs in the browser, shows the bytecode of every line, and
 packs programs into links without a server.
 
