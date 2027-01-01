@@ -1027,14 +1027,23 @@ impl Parser<'_> {
                 self.advance();
                 PatternKind::Wildcard
             }
-            Tok::Ident(name) if is_type_name(&name) => {
-                self.advance();
+            Tok::Ident(name) if is_type_name(&name) || self.peek_at(1) == &Tok::Sym(".") => {
+                let mut ident = self.ident("a type name")?;
+                let mut module = None;
+                if self.eat(".") {
+                    let name = self.type_name("a type name")?;
+                    module = Some(std::mem::replace(&mut ident, name));
+                }
+                let path = TypePath {
+                    module,
+                    name: ident,
+                };
                 let fields = if self.eat("(") {
                     Some(self.list(")", |p| p.pattern())?.0)
                 } else {
                     None
                 };
-                PatternKind::Variant(name, fields)
+                PatternKind::Variant(path, fields)
             }
             Tok::Ident(name) => {
                 self.advance();

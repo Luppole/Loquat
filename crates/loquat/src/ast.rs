@@ -226,8 +226,15 @@ pub enum PatternKind {
     },
     Map(Vec<(Name, Pattern)>),
     /// `Circle(r)`, or just `Circle` to ignore the fields.
-    Variant(Name, Option<Vec<Pattern>>),
+    Variant(TypePath, Option<Vec<Pattern>>),
     Or(Vec<Pattern>),
+}
+
+/// A type, which may be in another module: `Circle` or `shapes.Circle`.
+#[derive(Debug)]
+pub struct TypePath {
+    pub module: Option<Ident>,
+    pub name: Ident,
 }
 
 impl Pattern {
