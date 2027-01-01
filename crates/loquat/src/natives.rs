@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 
 use crate::context::Context;
 use crate::diagnostic::arity_message;
+use crate::list::List;
 use crate::map::Map;
 use crate::value::{Kind, Obj, ObjId, Range, Value};
 
@@ -135,25 +136,25 @@ pub static NATIVES: &[Native] = &[
     }),
     method(Kind::List, "copy", 0, 0, |cx, a| {
         let items = list(cx, a[0]).clone();
-        Ok(cx.heap.alloc_list(items))
+        Ok(cx.heap.alloc(Obj::List(items)))
     }),
     method(Kind::List, "contains", 1, 1, |cx, a| {
         contains(cx, a[0], a[1]).map(Value::bool)
     }),
     method(Kind::List, "index_of", 1, 1, |cx, a| {
-        let at = list(cx, a[0]).iter().position(|&v| cx.equals(v, a[1]));
+        let at = list(cx, a[0]).iter().position(|v| cx.equals(v, a[1]));
         Ok(at.map_or(Value::Nil, |i| Value::Int(i as i64)))
     }),
     method(Kind::List, "join", 0, 1, join),
     method(Kind::List, "reverse", 0, 0, |cx, a| {
-        let items = list(cx, a[0]).iter().rev().copied().collect();
-        Ok(cx.heap.alloc_list(items))
+        let items = list(cx, a[0]).reversed();
+        Ok(cx.heap.alloc(Obj::List(items)))
     }),
     method(Kind::List, "first", 0, 0, |cx, a| {
-        Ok(list(cx, a[0]).first().copied().unwrap_or(Value::Nil))
+        Ok(list(cx, a[0]).get(0).unwrap_or(Value::Nil))
     }),
     method(Kind::List, "last", 0, 0, |cx, a| {
-        Ok(list(cx, a[0]).last().copied().unwrap_or(Value::Nil))
+        Ok(list(cx, a[0]).iter().next_back().unwrap_or(Value::Nil))
     }),
     // Strings
     method(Kind::Str, "upper", 0, 0, |cx, a| {
@@ -253,14 +254,14 @@ fn id(value: Value) -> ObjId {
 }
 
 /// The receiver of a list method. The method table guarantees its type.
-fn list(cx: &Context, value: Value) -> &Vec<Value> {
+fn list(cx: &Context, value: Value) -> &List {
     match cx.heap.get(id(value)) {
         Obj::List(items) => items,
         other => unreachable!("expected a list, found {other:?}"),
     }
 }
 
-fn list_mut(cx: &mut Context, value: Value) -> &mut Vec<Value> {
+fn list_mut(cx: &mut Context, value: Value) -> &mut List {
     match cx.heap.get_mut(id(value)) {
         Obj::List(items) => items,
         other => unreachable!("expected a list, found {other:?}"),
@@ -497,18 +498,24 @@ fn abs(cx: &mut Context, args: Args) -> NativeResult {
 
 /// The smallest or largest of the arguments, or of the items of one list.
 fn extreme(cx: &mut Context, args: Args, wanted: Ordering) -> NativeResult {
-    let items = match args {
-        [only] => match cx.heap.as_list(*only) {
-            Some(items) => items.as_slice(),
-            None => return Err(format!("expected a list, found {}", cx.a(*only))),
-        },
-        _ => args,
-    };
-    let Some((&first, rest)) = items.split_first() else {
+    if let [only] = args {
+        return match cx.heap.as_list(*only) {
+            Some(items) => extreme_of(cx, items.iter(), wanted),
+            None => Err(format!("expected a list, found {}", cx.a(*only))),
+        };
+    }
+    extreme_of(cx, args.iter().copied(), wanted)
+}
+
+fn extreme_of(
+    cx: &Context,
+    mut items: impl Iterator<Item = Value>,
+    wanted: Ordering,
+) -> NativeResult {
+    let Some(mut best) = items.next() else {
         return Ok(Value::Nil);
     };
-    let mut best = first;
-    for &item in rest {
+    for item in items {
         if cx.compare(item, best)? == wanted {
             best = item;
         }
@@ -551,10 +558,10 @@ fn bits(cx: &mut Context, args: Args, f: fn(i64, i64) -> i64) -> NativeResult {
 
 fn push(cx: &mut Context, args: Args) -> NativeResult {
     let items = list_mut(cx, args[0]);
-    let before = items.capacity();
-    items.extend_from_slice(&args[1..]);
-    let grown = items.capacity() - before;
-    cx.heap.grew(grown * std::mem::size_of::<Value>());
+    let before = items.bytes();
+    args[1..].iter().for_each(|&item| items.push(item));
+    let grown = items.bytes().saturating_sub(before);
+    cx.heap.grew(grown);
     Ok(Value::Nil)
 }
 
@@ -591,8 +598,8 @@ fn extend(cx: &mut Context, args: Args) -> NativeResult {
         return Err(format!("expected a list, found {}", cx.a(args[1])));
     };
     let items = items.clone();
-    cx.heap.grew(items.len() * std::mem::size_of::<Value>());
-    list_mut(cx, args[0]).extend(items);
+    cx.heap.grew(items.bytes());
+    list_mut(cx, args[0]).extend(&items);
     Ok(Value::Nil)
 }
 
@@ -602,7 +609,7 @@ fn join(cx: &mut Context, args: Args) -> NativeResult {
         None => "",
     };
     let mut out = String::new();
-    for (i, &item) in list(cx, args[0]).iter().enumerate() {
+    for (i, item) in list(cx, args[0]).iter().enumerate() {
         if i > 0 {
             out.push_str(separator);
         }
@@ -616,7 +623,7 @@ fn sort_by_keys(cx: &mut Context, args: Args) -> NativeResult {
     let (Some(items), Some(keys)) = (cx.heap.as_list(args[0]), cx.heap.as_list(args[1])) else {
         return Err("expected two lists".into());
     };
-    let pairs = keys.iter().copied().zip(items.iter().copied()).collect();
+    let pairs = keys.iter().zip(items.iter()).collect();
     let sorted = merge_sort(cx, pairs)?;
     let items = sorted.into_iter().map(|(_, item)| item).collect();
     Ok(cx.heap.alloc_list(items))
@@ -656,7 +663,7 @@ pub fn contains(cx: &Context, collection: Value, item: Value) -> Result<bool, St
         return fail();
     };
     match cx.heap.get(id) {
-        Obj::List(items) => Ok(items.iter().any(|&v| cx.equals(v, item))),
+        Obj::List(items) => Ok(items.iter().any(|v| cx.equals(v, item))),
         Obj::Map(map) => Ok(map.contains(&cx.key(item)?)),
         Obj::Str(whole) => Ok(whole.contains(text(cx, item)?)),
         Obj::Range(Range { start, end }) => Ok(match item {

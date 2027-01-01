@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::bytecode::Function;
 use crate::heap::Heap;
+use crate::list::List;
 use crate::map::Map;
 use crate::natives::Native;
 use crate::symbol::{Symbol, SymbolMap};
@@ -62,6 +63,31 @@ impl Value {
     }
 
     #[inline]
+    pub fn as_int(self) -> Option<i64> {
+        match self {
+            Value::Int(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn as_float(self) -> Option<f64> {
+        match self {
+            Value::Float(n) => Some(n.get()),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn as_bool(self) -> Option<bool> {
+        match self {
+            Value::True => Some(true),
+            Value::False => Some(false),
+            _ => None,
+        }
+    }
+
+    #[inline]
     pub fn is_truthy(self) -> bool {
         !matches!(self, Value::Nil | Value::False)
     }
@@ -77,7 +103,7 @@ pub enum Obj {
     /// An unused slot, linked to the next unused one.
     Free(Option<u32>),
     Str(Rc<str>),
-    List(Vec<Value>),
+    List(List),
     Map(Box<Map>),
     Range(Range),
     Closure {

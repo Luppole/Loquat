@@ -31,6 +31,7 @@ pub mod globals;
 pub mod heap;
 mod host;
 pub mod lexer;
+mod list;
 pub mod map;
 pub mod natives;
 pub mod parser;
