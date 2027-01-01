@@ -1,0 +1,17 @@
+fn total(xs) {
+    let count = lenght(xs)   # error: did you mean
+    var sum = 0
+    for x in xs {
+        sum = sum + y   # error: `y` is not defined
+    }
+    # `count` counts as declared, in spite of its mistake.
+    sum / count
+}
+
+fn unused() {
+    let [a, b] = nothing()   # error: `nothing` is not defined
+    fn inner() => a + c   # error: `c` is not defined
+    inner() + b
+}
+
+print(total([1, 2], 3))   # error: takes 1 argument

@@ -1,0 +1,7 @@
+fast fn text() -> int => "1"   # error: cannot use strings
+fast fn caller() -> int => text()
+fast fn map(x: int) -> int {
+    let m = {}   # error: cannot use maps
+    let y = x + "a"   # error: cannot use strings
+    y
+}

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::ast::{Name, Program, StmtKind};
 use crate::bytecode::{Function, Names};
-use crate::compiler::{self, Compiled, Input};
+use crate::compiler::{self, Compiled, Input, TypedFunction};
 use crate::context::Context;
 use crate::diagnostic::{Diagnostic, Source};
 use crate::globals::{GlobalKind, Globals, BUILTINS};
@@ -131,6 +131,23 @@ impl Engine {
     pub fn compile(&mut self, source: &Rc<Source>) -> Result<Rc<Function>, Diagnostic> {
         let module = self.globals.add_module();
         Ok(self.compile_in(source, module, false)?.script)
+    }
+
+    /// Checks a program without running it. Gives the functions with types, and
+    /// whether they can run as machine code.
+    pub fn check(&mut self, source: &Rc<Source>) -> Result<Vec<TypedFunction>, Diagnostic> {
+        let module = self.globals.add_module();
+        let compiled = self.compile_in(source, module, false)?;
+        let functions = compiled.lowered.into_iter().map(|function| TypedFunction {
+            name: function.name.to_string(),
+            span: function.span,
+            problems: function
+                .problems
+                .into_iter()
+                .map(|p| p.diagnostic)
+                .collect(),
+        });
+        Ok(functions.collect())
     }
 
     /// Runs the top level of a program, and then each of its `test` blocks.
