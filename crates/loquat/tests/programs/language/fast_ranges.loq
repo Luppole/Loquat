@@ -1,0 +1,71 @@
+# The indexes of a loop are checked before it. If one is wrong, the loop still
+# has to do everything that comes before the mistake.
+struct Table(width: int, cells: [int]) {
+    fn at(self, y: int, x: int) -> int {
+        if x < 0 or x >= self.width { throw Error("there is no such column") }
+        self.cells[y * self.width + x]
+    }
+    fn set(self, y: int, x: int, value: int) {
+        if x < 0 or x >= self.width { throw Error("there is no column to set") }
+        self.cells[y * self.width + x] = value
+    }
+}
+fn attempt(f) {
+    try { f() } catch e { e.message }
+}
+
+fast fn fill(xs: [int], from: int, to: int) {
+    for i in from..to { xs[i] = i }
+}
+let xs = [9, 9, 9, 9]
+print(attempt(fn() => fill(xs, 1, 6)), xs)   # prints: index 4 is out of bounds for 4 items [9, 1, 2, 3]
+fill(xs, -2, 1)
+print(xs)   # prints: [0, 1, -2, -1]
+fill(xs, 5, 2)
+
+fast fn shifted(xs: [int], k: int) -> int {
+    var sum = 0
+    for i in 0..len(xs) - 1 { sum += xs[i + 1] * xs[2 * i - i + k] }
+    sum
+}
+print(shifted([1, 2, 3], 0), shifted([1, 2, 3], -1))   # prints: 8 9
+print(attempt(fn() => shifted([1, 2, 3], 2)))   # prints: index 3 is out of bounds for 3 items
+
+# The index leaves the list in round 1, and would be too large for an int in round 2.
+fast fn large(xs: [int], k: int) -> int {
+    var sum = 0
+    for i in 0..3 { sum += xs[i * k] }
+    sum
+}
+print(attempt(fn() => large([1, 2, 3], 2 ** 62)))   # prints: index 4611686018427387904 is out of bounds for 3 items
+
+fast fn steps(t: Table) -> int {
+    var sum = 0
+    for y in 0..2 { for x in (0..t.width).step(2) { sum = sum * 10 + t[y, x] } }
+    sum
+}
+let table = Table(3, [1, 2, 3, 4, 5, 6])
+print(steps(table))   # prints: 1346
+
+fast fn smear(t: Table, to: int) {
+    for x in 0..to { t[1, x + 1] += t[1, x] }
+}
+smear(table, 2)
+print(table.cells)   # prints: [1, 2, 3, 4, 9, 15]
+print(attempt(fn() => smear(table, 3)), table.cells)   # prints: there is no such column [1, 2, 3, 4, 13, 28]
+
+# The list becomes longer, and the width smaller, during the loop.
+fast fn grow(xs: [int]) -> int {
+    for i in 0..4 { xs.push(xs[i] + xs[i + 1]) }
+    sum(xs)
+}
+print(grow([1, 1]))   # prints: 20
+fast fn shrink(t: Table) -> int {
+    var sum = 0
+    for x in 0..3 {
+        sum += t[0, x]
+        t.width -= 1
+    }
+    sum
+}
+print(attempt(fn() => shrink(Table(3, [1, 2, 3]))))   # prints: there is no such column
