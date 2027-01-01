@@ -5,7 +5,7 @@ xs.extend([8])
 print(xs, xs.index_of(9), xs.index_of(100), xs.contains(3), xs.reverse())   # prints: [1, 9, 2, 3, 7, 8] 1 nil true [8, 7, 3, 2, 9, 1]
 let ys = xs.copy()
 ys.clear()
-print(len(xs), ys, xs.first(), xs.last(), [].first(), [].pop())   # prints: 6 [] 1 8 nil nil
+print(len(xs), ys, xs.first(), xs.last(), [].first())   # prints: 6 [] 1 8 nil
 let m = {a: 1, b: 2}
 let n = m.copy()
 n.clear()

@@ -1,0 +1,6 @@
+fast fn f() -> int {
+    var xs = [1]
+    xs.pop()
+    xs.pop()   # error: nothing to pop
+}
+print(f())

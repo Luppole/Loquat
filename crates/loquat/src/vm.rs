@@ -21,6 +21,9 @@ use crate::symbol::Symbol;
 use crate::types::TypeId;
 use crate::value::*;
 
+/// Powers of ints are ints, so that the type doesn't depend on the exponent.
+pub const NEGATIVE_POWER: &str =
+    "an int cannot have a negative exponent, use a float as in `2.0 ** -1`";
 pub const OVERFLOW: &str = "integer overflow: the result does not fit in 64 bits";
 const MAX_FRAMES: usize = 50_000;
 
@@ -1696,13 +1699,12 @@ impl Vm {
             _ => None,
         };
         if let Some((x, y)) = numbers {
-            if let (Value::Int(a), Value::Int(b)) = (a, b) {
+            if let (Value::Int(_), Value::Int(b)) = (a, b) {
                 match op {
                     BinOp::Div if b == 0 => return Err("division by zero".into()),
                     BinOp::FloorDiv | BinOp::Rem if b == 0 => return Err("division by zero".into()),
                     BinOp::Div => {}
-                    BinOp::Pow if b < 0 && a != 0 => {}
-                    BinOp::Pow if b < 0 => return Err("division by zero".into()),
+                    BinOp::Pow if b < 0 => return Err(NEGATIVE_POWER.into()),
                     _ => {
                         let error = OVERFLOW;
                         return Err(error.into());
@@ -1913,7 +1915,11 @@ fn floor_div(a: i64, b: i64) -> Option<i64> {
 
 /// A remainder with the sign of the divisor.
 fn floor_rem(a: i64, b: i64) -> Option<i64> {
-    let rem = a.checked_rem(b)?;
+    if b == 0 {
+        return None;
+    }
+    // The remainder fits even when the quotient does not.
+    let rem = a.wrapping_rem(b);
     Some(if rem != 0 && (rem < 0) != (b < 0) {
         rem + b
     } else {

@@ -1,0 +1,2 @@
+fast fn f(a: int) -> int => f(a + 1) + 1   # error: too many nested calls
+print(f(1))

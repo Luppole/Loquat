@@ -1,0 +1,2 @@
+fast fn f(a: int) -> int => a * a   # error: integer overflow
+print(f(4000000000))

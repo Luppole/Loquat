@@ -9,6 +9,7 @@ use crate::context::Context;
 use crate::diagnostic::arity_message;
 use crate::list::List;
 use crate::map::Map;
+use crate::types::TypeId;
 use crate::value::{Kind, Obj, ObjId, Range, Value};
 
 type Args<'a> = &'a [Value];
@@ -125,10 +126,11 @@ pub static NATIVES: &[Native] = &[
         bits(cx, a, |x, y| x >> y.clamp(0, 63))
     }),
     function("_sort", 2, 2, sort_by_keys),
+    function("_zero", 1, 1, zero),
     // Lists
     method(Kind::List, "push", 1, ANY, push),
     method(Kind::List, "pop", 0, 0, |cx, a| {
-        Ok(list_mut(cx, a[0]).pop().unwrap_or(Value::Nil))
+        Ok(list_mut(cx, a[0]).pop().ok_or(NOTHING_TO_POP)?)
     }),
     method(Kind::List, "insert", 2, 2, insert),
     method(Kind::List, "remove", 1, 1, list_remove),
@@ -502,6 +504,21 @@ fn round(cx: &mut Context, args: Args) -> NativeResult {
     Ok(Value::float((n * scale).round() / scale))
 }
 
+/// `first` and `last` give nil for an empty list, but a program that pops has to
+/// know that there is something, and typed code could not hold the nil.
+pub const NOTHING_TO_POP: &str = "this list is empty, so there is nothing to pop";
+
+/// The sum of no items, which is a float for a `[float]`.
+fn zero(cx: &mut Context, args: Args) -> NativeResult {
+    let list = cx.heap.as_list(args[0]);
+    let is_floats = list.is_some_and(|list| list.item_type() == Some(TypeId::FLOAT));
+    Ok(if is_floats {
+        Value::float(0.0)
+    } else {
+        Value::Int(0)
+    })
+}
+
 fn atan2(cx: &mut Context, args: Args) -> NativeResult {
     let (y, x) = (number(cx, args[0])?, number(cx, args[1])?);
     Ok(Value::float(y.atan2(x)))
@@ -512,7 +529,7 @@ fn abs(cx: &mut Context, args: Args) -> NativeResult {
         Value::Int(n) => n
             .checked_abs()
             .map(Value::Int)
-            .ok_or_else(|| "integer overflow".into()),
+            .ok_or_else(|| crate::vm::OVERFLOW.into()),
         value => number(cx, value).map(|n| Value::float(n.abs())),
     }
 }

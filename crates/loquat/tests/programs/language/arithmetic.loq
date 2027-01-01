@@ -1,7 +1,7 @@
 print(1 + 2 * 3, (1 + 2) * 3)   # prints: 7 9
 print(7 / 2, 6 / 2, 7 // 2, -7 // 2)   # prints: 3.5 3.0 3 -4
 print(7 % 3, -7 % 3, 7 % -3, -7.5 % 2)   # prints: 1 2 -2 0.5
-print(2 ** 10, 2 ** -1, 2 ** 3 ** 2, -2 ** 2)   # prints: 1024 0.5 512 -4
+print(2 ** 10, 2.0 ** -1, 2 ** 3 ** 2, -2 ** 2)   # prints: 1024 0.5 512 -4
 print(1 + 2.5, 3 - 0.5, 2 * 1.5)   # prints: 3.5 2.5 3.0
 print(0xff, 0b101, 1_000_000, 1e3, 2.5e-3)   # prints: 255 5 1000000 1000.0 0.0025
 print(1 == 1.0, 1 < 1.5, 2 >= 2, 3 != 4)   # prints: true true true true
@@ -32,3 +32,4 @@ fn twice(x) {
 }
 print(twice(2), twice(1.5), twice("ab"), twice([1]), twice(Money(5)))   # prints: 4 3.0 abab [1, 1] Money(cents: 10)
 print(try { twice(9223372036854775807) } catch e { e.message })   # prints: integer overflow: the result does not fit in 64 bits
+print((-9223372036854775807 - 1) % -1)   # prints: 0

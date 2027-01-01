@@ -58,8 +58,9 @@ fn reduce(items, start, f) {
     total
 }
 
-fn sum(items, start = 0) {
+fn sum(items, start = nil) {
     var total = start
+    if total == nil { total = _zero(items) }
     for item in items { total += item }
     total
 }
