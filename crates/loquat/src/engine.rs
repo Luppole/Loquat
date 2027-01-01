@@ -295,8 +295,9 @@ impl Engine {
 }
 
 /// Modules that are part of the language. They are written in Loquat.
-pub const STANDARD_MODULES: [(&str, &str); 4] = [
+pub const STANDARD_MODULES: [(&str, &str); 5] = [
     ("linalg", include_str!("std/linalg.loq")),
+    ("matrix", include_str!("std/matrix.loq")),
     ("numbers", include_str!("std/numbers.loq")),
     ("signal", include_str!("std/signal.loq")),
     ("stats", include_str!("std/stats.loq")),
