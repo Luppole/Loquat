@@ -1,7 +1,7 @@
 //! Loquat for the browser, without any bindings generator.
 //!
-//! JavaScript writes the program to memory from [`alloc`], and calls [`run`] or
-//! [`disassemble`]. Results come back through the imported functions below.
+//! JavaScript writes the program to memory from [`alloc`], and calls [`run`],
+//! [`disassemble`] or [`format`]. Results come back through the imported functions below.
 //! `web/worker.js` is the other side of this interface.
 
 // Talking to JavaScript takes raw pointers. The interpreter has no unsafe code.
@@ -99,6 +99,22 @@ pub extern "C" fn disassemble(text: *mut u8, len: usize) -> bool {
     match engine.compile(&source) {
         Ok(function) => {
             Browser.write(&engine.disassemble(&function));
+            true
+        }
+        Err(error) => {
+            report(&error);
+            false
+        }
+    }
+}
+
+/// Writes the program in the standard layout. Returns whether it has no mistakes
+/// in its syntax.
+#[unsafe(no_mangle)]
+pub extern "C" fn format(text: *mut u8, len: usize) -> bool {
+    match loquat::format(&take_source(text, len)) {
+        Ok(text) => {
+            Browser.write(&text);
             true
         }
         Err(error) => {
