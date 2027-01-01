@@ -84,7 +84,7 @@ pub fn character_hint(c: char) -> Option<&'static str> {
         '\'' | '`' => "strings use double quotes",
         '^' => "use `a ** b` for powers, and `bit_xor(a, b)` for bits",
         '~' => "use `-1 - n` to flip the bits of an int",
-        '@' => "there are no decorators, and matrices are multiplied with a function",
+        '@' => "there are no decorators, and matrices of `std/matrix` are multiplied with `a * b`",
         '$' => "put a value into a string with `\"{x}\"`",
         _ => return None,
     })
@@ -95,7 +95,10 @@ pub fn character_hint(c: char) -> Option<&'static str> {
 pub fn name_hint(name: &str) -> Option<&'static str> {
     Some(match name {
         "range" => "write `0..n`, or `(0..n).step(2)`",
-        "math" | "Math" | "np" | "numpy" => {
+        "np" | "numpy" => {
+            "matrices are in `import \"std/matrix\"`, and `sqrt(x)` or `sum(xs)` need no module"
+        }
+        "math" | "Math" => {
             "functions such as `sqrt(x)` and `sin(x)` need no module"
         }
         "pass" => "an empty block is `{}`",
