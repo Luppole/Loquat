@@ -336,7 +336,9 @@ impl Vm {
             ($ints:expr, $floats:expr, $op:expr) => {{
                 let fast = match (self.peek(1), self.peek(0)) {
                     (Value::Int(a), Value::Int(b)) => $ints(a, b).map(Value::Int),
-                    (Value::Float(a), Value::Float(b)) => Some(Value::Float($floats(a, b))),
+                    (Value::Float(a), Value::Float(b)) => {
+                        Some(Value::float($floats(a.get(), b.get())))
+                    }
                     _ => None,
                 };
                 match fast {
@@ -354,7 +356,7 @@ impl Vm {
             ($ints:expr, $floats:expr, $accept:expr) => {{
                 match (self.peek(1), self.peek(0)) {
                     (Value::Int(a), Value::Int(b)) => $ints(&a, &b),
-                    (Value::Float(a), Value::Float(b)) => $floats(&a, &b),
+                    (Value::Float(a), Value::Float(b)) => $floats(&a.get(), &b.get()),
                     (a, b) => $accept(check!(self.cx.compare(a, b))),
                 }
             }};
@@ -362,7 +364,7 @@ impl Vm {
         macro_rules! push_comparison {
             ($ints:expr, $floats:expr, $accept:expr) => {{
                 let result = compare!($ints, $floats, $accept);
-                self.replace2(Value::Bool(result));
+                self.replace2(Value::bool(result));
             }};
         }
         macro_rules! jump_unless {
@@ -383,7 +385,7 @@ impl Vm {
                 Op::Const(i) => self.push(function.constants[i as usize]),
                 Op::Int(n) => self.push(Value::Int(i64::from(n))),
                 Op::Nil => self.push(Value::Nil),
-                Op::Bool(b) => self.push(Value::Bool(b)),
+                Op::Bool(b) => self.push(Value::bool(b)),
                 Op::Pop => {
                     self.pop();
                 }
@@ -476,7 +478,7 @@ impl Vm {
                             Some(n) => self.stack[at] = Value::Int(n),
                             None => check!(Err("integer overflow")),
                         },
-                        Value::Float(n) => self.stack[at] = Value::Float(n + by as f64),
+                        Value::Float(n) => self.stack[at] = Value::float(n.get() + by as f64),
                         other => {
                             let (word, to) = if by < 0 {
                                 ("subtract", "from")
@@ -494,7 +496,7 @@ impl Vm {
                             Some(n) => Value::Int(n),
                             None => check!(Err("integer overflow")),
                         },
-                        Value::Float(n) => Value::Float(-n),
+                        Value::Float(n) => Value::float(-n.get()),
                         other => check!(Err(format!("cannot negate {}", self.cx.a(other)))),
                     };
                     self.pop();
@@ -502,15 +504,15 @@ impl Vm {
                 }
                 Op::Not => {
                     let value = self.pop();
-                    self.push(Value::Bool(!value.is_truthy()));
+                    self.push(Value::bool(!value.is_truthy()));
                 }
                 Op::Eq => {
                     let result = self.cx.equals(self.peek(1), self.peek(0));
-                    self.replace2(Value::Bool(result));
+                    self.replace2(Value::bool(result));
                 }
                 Op::Ne => {
                     let result = !self.cx.equals(self.peek(1), self.peek(0));
-                    self.replace2(Value::Bool(result));
+                    self.replace2(Value::bool(result));
                 }
                 Op::Lt => push_comparison!(i64::lt, f64::lt, Ordering::is_lt),
                 Op::Le => push_comparison!(i64::le, f64::le, Ordering::is_le),
@@ -519,7 +521,7 @@ impl Vm {
                 Op::In | Op::NotIn => {
                     let (item, collection) = (self.peek(1), self.peek(0));
                     let found = check!(natives::contains(&self.cx, collection, item));
-                    self.replace2(Value::Bool(found == (op == Op::In)));
+                    self.replace2(Value::bool(found == (op == Op::In)));
                 }
 
                 Op::Jump(target) => ip = target as usize,
@@ -788,19 +790,19 @@ impl Vm {
                         },
                         _ => false,
                     };
-                    self.push(Value::Bool(result));
+                    self.push(Value::bool(result));
                 }
                 Op::IsList { slot, exact, len } => {
                     let items = self.cx.heap.as_list(self.stack[base + slot as usize]);
                     let result = items.is_some_and(|items| {
                         items.len() == len as usize || !exact && items.len() > len as usize
                     });
-                    self.push(Value::Bool(result));
+                    self.push(Value::bool(result));
                 }
                 Op::HasKey { slot, name } => {
                     let value = self.stack[base + slot as usize];
                     let found = self.entry(value, name).is_some();
-                    self.push(Value::Bool(found));
+                    self.push(Value::bool(found));
                 }
                 Op::KeyAt { slot, name } => {
                     let value = self.stack[base + slot as usize];
@@ -814,7 +816,7 @@ impl Vm {
                     let low = self.cx.compare(value, start).is_ok_and(Ordering::is_ge);
                     let high = self.cx.compare(value, end);
                     let high = high.is_ok_and(|o| o.is_lt() || inclusive && o.is_eq());
-                    self.push(Value::Bool(low && high));
+                    self.push(Value::bool(low && high));
                 }
                 Op::FieldAt { slot, index } => {
                     let value = match self.stack[base + slot as usize] {
@@ -1377,8 +1379,8 @@ impl Vm {
         let (a, b) = (self.peek(1), self.peek(0));
         let numbers = match (a, b) {
             (Value::Int(a), Value::Int(b)) => Some((a as f64, b as f64)),
-            (Value::Int(a), Value::Float(b)) => Some((a as f64, b)),
-            (Value::Float(a), Value::Int(b)) => Some((a, b as f64)),
+            (Value::Int(a), Value::Float(b)) => Some((a as f64, b.get())),
+            (Value::Float(a), Value::Int(b)) => Some((a.get(), b as f64)),
             _ => None,
         };
         if let Some((x, y)) = numbers {
@@ -1404,7 +1406,7 @@ impl Vm {
                 BinOp::Rem => float_rem(x, y),
                 _ => x.powf(y),
             };
-            self.replace2(Value::Float(result));
+            self.replace2(Value::float(result));
             return Ok(false);
         }
 
