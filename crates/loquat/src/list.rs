@@ -3,7 +3,8 @@
 //! A list of a million floats takes eight megabytes, and not sixteen. Its items
 //! are also next to each other in memory, as machine code wants them.
 
-#![allow(clippy::box_collection)]
+// Some code below is the same for numbers and for values, which need no conversion.
+#![allow(clippy::box_collection, clippy::useless_conversion)]
 
 use crate::value::Value;
 
