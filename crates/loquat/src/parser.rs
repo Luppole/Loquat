@@ -739,15 +739,20 @@ impl Parser<'_> {
             Tok::Sym("**=") => Some(BinOp::Pow),
             _ => return Ok(target),
         };
-        if !matches!(
-            target.kind,
-            ExprKind::Ident(_) | ExprKind::Field(..) | ExprKind::Index(..)
-        ) {
+        let is_place = match &target.kind {
+            ExprKind::Ident(_) | ExprKind::Field(..) | ExprKind::Index(..) => true,
+            ExprKind::Method(_, name, _) => self.text_starts_with(name.span, "["),
+            _ => false,
+        };
+        if !is_place {
             return Err(self.error(target.span, "this cannot be assigned to"));
         }
         self.advance();
         let value = self.expr()?;
         let span = target.span.to(value.span);
+        if let ExprKind::Method(object, name, indexes) = target.kind {
+            return Ok(set_at(*object, name.span, indexes, op, value, span));
+        }
         Ok(Expr {
             kind: ExprKind::Assign {
                 target: Box::new(target),
@@ -889,12 +894,21 @@ impl Parser<'_> {
                 ExprKind::Call(Box::new(expr), args)
             } else if self.at("[") && !self.at_line_start() {
                 self.advance();
-                let index = self.nested(true, |p| {
+                let bracket = self.previous_span();
+                let (index, more) = self.nested(true, |p| {
                     let index = p.expr()?;
+                    if p.eat(",") {
+                        return Ok((index, p.list("]", |p| p.expr())?.0));
+                    }
                     p.expect("]")?;
-                    Ok(index)
+                    Ok((index, Vec::new()))
                 })?;
-                ExprKind::Index(Box::new(expr), Box::new(index))
+                if more.is_empty() {
+                    ExprKind::Index(Box::new(expr), Box::new(index))
+                } else {
+                    let indexes = [index].into_iter().chain(more).collect();
+                    ExprKind::Method(Box::new(expr), named("at", bracket), indexes)
+                }
             } else if self.eat(".") {
                 let name = self.ident("a field or method name")?;
                 if self.at("(") && !self.at_line_start() {
@@ -1475,4 +1489,84 @@ impl Infix {
             },
         }
     }
+}
+
+fn named(name: &str, span: Span) -> Ident {
+    let name = name.into();
+    Ident { name, span }
+}
+
+/// `m[i, j] = value` is `m.set(i, j, value)`, and `m[i, j] += value` is
+/// `m.set(i, j, m.at(i, j) + value)`, where everything is worked out once.
+fn set_at(
+    mut object: Expr,
+    bracket: Span,
+    mut indexes: Vec<Expr>,
+    op: Option<BinOp>,
+    value: Expr,
+    span: Span,
+) -> Expr {
+    let mut stmts = Vec::new();
+    let value = match op {
+        None => value,
+        Some(op) => {
+            let place = object.span.to(bracket);
+            let again = Box::new(twice(&mut object, "object@", &mut stmts));
+            let indexes = indexes.iter_mut().enumerate();
+            let args = indexes.map(|(i, index)| twice(index, &format!("index{i}@"), &mut stmts));
+            let args = args.collect();
+            let old = Expr {
+                kind: ExprKind::Method(again, named("at", bracket), args),
+                span: place,
+            };
+            let kind = ExprKind::Binary(op, Box::new(old), Box::new(value));
+            Expr { kind, span }
+        }
+    };
+    indexes.push(value);
+    let kind = ExprKind::Method(Box::new(object), named("set", bracket), indexes);
+    let set = Expr { kind, span };
+    if stmts.is_empty() {
+        return set;
+    }
+    let kind = StmtKind::Expr(set);
+    stmts.push(Stmt { kind, span });
+    let kind = ExprKind::Block(Block { stmts, span });
+    Expr { kind, span }
+}
+
+/// Makes a second expression with the same value. Anything that is not just a
+/// name or a number goes into a variable first, so that it runs once.
+fn twice(expr: &mut Expr, name: &str, stmts: &mut Vec<Stmt>) -> Expr {
+    if let Some(copy) = copy(expr) {
+        return copy;
+    }
+    // No program can contain a name with an `@`.
+    let name: Name = name.into();
+    let span = expr.span;
+    let read = || Expr {
+        kind: ExprKind::Ident(name.clone()),
+        span,
+    };
+    let value = std::mem::replace(expr, read());
+    let kind = PatternKind::Bind(name.clone());
+    let kind = StmtKind::Let {
+        pattern: Pattern { kind, span },
+        mutable: false,
+        ty: None,
+        value,
+    };
+    stmts.push(Stmt { kind, span });
+    read()
+}
+
+fn copy(expr: &Expr) -> Option<Expr> {
+    let kind = match &expr.kind {
+        ExprKind::Ident(name) => ExprKind::Ident(name.clone()),
+        ExprKind::Int(n) => ExprKind::Int(*n),
+        ExprKind::Field(object, name) => ExprKind::Field(Box::new(copy(object)?), name.clone()),
+        _ => return None,
+    };
+    let span = expr.span;
+    Some(Expr { kind, span })
 }

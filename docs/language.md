@@ -262,6 +262,20 @@ method named after an operator defines that operator.
 A method remembers its object, so `let length = v.length` gives a function that
 can be called later.
 
+Two or more indexes in brackets call the method `at`, and an assignment to them calls
+`set`, with the new value last.
+
+```loq
+struct Board(width: int, cells: [int]) {
+    fn at(self, x: int, y: int) -> int => self.cells[y * self.width + x]
+    fn set(self, x: int, y: int, value: int) { self.cells[y * self.width + x] = value }
+}
+let board = Board(3, [0] * 9)
+board[1, 2] = 5
+board[1, 2] += 1
+print(board[1, 2])   # prints: 6
+```
+
 ## Enums and match
 
 An enum is a value that is one of several variants. Variants can hold fields.

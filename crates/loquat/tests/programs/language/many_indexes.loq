@@ -1,0 +1,44 @@
+# `m[i, j]` calls the method `at`, and `m[i, j] = x` calls `set`.
+struct Grid(items: [int]) {
+    fn at(self, i: int, j: int) -> int => self.items[i * 2 + j]
+    fn set(self, i: int, j: int, value: int) { self.items[i * 2 + j] = value }
+}
+struct Holder(grid: Grid)
+
+var calls = 0
+fn next() {
+    calls += 1
+    calls - 1
+}
+
+let h = Holder(Grid([1, 2, 3, 4]))
+print(h.grid[0, 1], h.grid[1, 0,])   # prints: 2 3
+h.grid[1, 1] = 7
+h.grid[1, 0] *= 5
+
+# Everything around the operator runs once, from left to right.
+h.grid[next(), 1] += 10
+print(h.grid.items, calls)   # prints: [1, 12, 15, 7] 1
+h.grid[0, next()] += next()
+print(h.grid.items, calls)   # prints: [1, 14, 15, 7] 3
+
+fast fn change(h: Holder, i: int) -> int {
+    h.grid[i + 1, 0] += 3
+    h.grid[i, i] -= 1
+    for k in 0..2 { h.grid[1, k] *= 2 }
+    h.grid[1, 0] + h.grid[
+        1,
+        1
+    ]
+}
+print(change(h, 0), h.grid.items)   # prints: 50 [0, 14, 36, 14]
+
+# Any number of indexes, of any type.
+struct Cube(cells: map) {
+    fn at(self, x, y, z) => get(self.cells, "{x} {y} {z}", 0)
+    fn set(self, x, y, z, value) { self.cells["{x} {y} {z}"] = value }
+}
+let cube = Cube({})
+cube[1, 2, "a"] += 1
+cube[1, 2, "a"] += 1
+print(cube[1, 2, "a"], cube[0, 0, 0])   # prints: 2 0

@@ -1671,6 +1671,7 @@ impl Lowerer<'_, '_> {
         let hint = match name {
             "print" | "write" => "return the values, and print them where the function is called",
             "map" | "filter" | "reduce" | "zip" | "enumerate" => "use a loop",
+            "at" | "set" => "for a list of lists write `rows[i][j]`",
             _ => "",
         };
         self.beyond(span, format!("machine code cannot use `{name}` here"), hint)
