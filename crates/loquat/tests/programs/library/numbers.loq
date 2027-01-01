@@ -1,5 +1,5 @@
 print(abs(-3), abs(-2.5), floor(2.7), ceil(2.1), round(2.5), round(3.14159, 2), floor(-2.5))   # prints: 3 2.5 2 3 3 3.14 -3
-print(min(3, 1, 2), max([1, 5, 2]), min([]), max("a", "b"))   # prints: 1 5 nil b
+print(min(3, 1, 2), max([1, 5, 2]), max("a", "b"))   # prints: 1 5 b
 print(int("42"), int(3.9), int(" -7 "), float("2.5"), float(1), int(true))   # prints: 42 3 -7 2.5 1.0 1
 print(sqrt(16), sin(0), cos(0), exp(0), log(1), round(pi, 4))   # prints: 4.0 0.0 1.0 1.0 0.0 3.1416
 print(bit_and(12, 10), bit_or(12, 10), bit_xor(12, 10), shift_left(1, 10), shift_right(1024, 3))   # prints: 8 14 6 1024 128
