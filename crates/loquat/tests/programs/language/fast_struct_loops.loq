@@ -1,0 +1,58 @@
+# Numbers in structs that stay the same during a loop are read before it, also
+# when a method reads them.
+struct Table(width: int, cells: [int]) {
+    fn at(self, x: int, y: int) -> int => self.cells[y * self.width + x]
+    fn row(self, y: int) -> int {
+        var sum = 0
+        for x in 0..self.width { sum += self.at(x, y) }
+        sum
+    }
+}
+struct Box(table: Table)
+
+fast fn total(box: Box, height: int) -> int {
+    var sum = 0
+    for y in 0..height {
+        for x in 0..box.table.width { sum += box.table.at(x, y) }
+    }
+    sum
+}
+let box = Box(Table(3, [1, 2, 3, 4, 5, 6]))
+print(total(box, 2), box.table.row(1))   # prints: 21 15
+
+# The number changes during the loop.
+fast fn narrower(table: Table) -> int {
+    var sum = 0
+    for i in 0..3 {
+        sum += table.width * table.at(0, 1)
+        table.width -= 1
+    }
+    sum
+}
+print(narrower(Table(3, [1, 2, 3, 4, 5, 6])))   # prints: 20
+
+# The struct changes during the loop, and a parameter still has the old one.
+fast fn swap(box: Box, other: Table, table: Table) -> int {
+    var sum = 0
+    box.table = other
+    for x in 0..table.width { sum += table.at(x, 0) }
+    sum * 100 + box.table.at(0, 0)
+}
+fast fn swaps(box: Box, other: Table) -> int {
+    var sum = 0
+    for i in 0..2 { sum += swap(box, other, box.table) }
+    sum
+}
+print(swaps(box, Table(2, [7, 8])))   # prints: 2114
+
+fast fn late(a: Table, b: Table) -> int {
+    var t = a
+    t.row(0) * 1000 + first(t, { t = b
+        1 })
+}
+fast fn first(t: Table, n: int) -> int {
+    var sum = 0
+    for i in 0..n { sum += t.at(i, 0) * t.width }
+    sum
+}
+print(late(Table(2, [5, 6]), Table(1, [9])))   # prints: 11010

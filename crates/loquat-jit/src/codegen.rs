@@ -81,6 +81,8 @@ struct Frame<'a> {
 struct Known {
     /// The address and the length of the items of lists.
     items: HashMap<Path, (Value, Value)>,
+    /// Numbers in the fields of structs.
+    fields: HashMap<Path, Value>,
     /// Where the addresses of all objects are.
     table: Option<Value>,
 }
@@ -100,6 +102,13 @@ enum Path {
     Field(Box<Path>, usize),
 }
 
+/// What a loop reads again and again.
+#[derive(Default)]
+struct Paths {
+    lists: Vec<Path>,
+    fields: Vec<(Path, TypeId)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Index {
     Constant(i64),
@@ -107,24 +116,36 @@ enum Index {
 }
 
 impl Path {
-    /// `None` if the expression is something else or depends on `changing`.
-    fn of(expr: &Expr, base: usize, changing: &HashSet<VarId>) -> Option<Path> {
-        let var = |var: VarId| (!changing.contains(&var)).then_some(base as VarId + var);
+    /// `None` if the expression is something else. `find` says where a variable
+    /// leads to, unless it changes.
+    fn of(expr: &Expr, find: &dyn Fn(VarId) -> Option<Path>) -> Option<Path> {
         Some(match &expr.kind {
-            ExprKind::Var(name) => Path::Var(var(*name)?),
+            ExprKind::Var(name) => find(*name)?,
             ExprKind::Field(object, field) => {
-                Path::Field(Box::new(Path::of(object, base, changing)?), *field)
+                Path::Field(Box::new(Path::of(object, find)?), *field)
             }
             ExprKind::Index(list, index) => {
                 let index = match index.kind {
                     ExprKind::Int(n) => Index::Constant(n),
-                    ExprKind::Var(name) => Index::Var(var(name)?),
+                    ExprKind::Var(name) => match find(name)? {
+                        Path::Var(name) => Index::Var(name),
+                        _ => return None,
+                    },
                     _ => return None,
                 };
-                Path::Index(Box::new(Path::of(list, base, changing)?), index)
+                Path::Index(Box::new(Path::of(list, find)?), index)
             }
             _ => return None,
         })
+    }
+
+    /// Whether following it can fail.
+    fn has_index(&self) -> bool {
+        match self {
+            Path::Var(_) => false,
+            Path::Field(object, _) => object.has_index(),
+            Path::Index(..) => true,
+        }
     }
 }
 
@@ -174,6 +195,7 @@ impl Jit {
                 bodies,
                 inlined: 0,
                 known: Known::default(),
+                aliases: HashMap::new(),
                 is_cold: false,
                 effects: compiled.effects,
                 context: params[0],
@@ -269,6 +291,8 @@ struct Generator<'a, 'b> {
     /// How many expressions of other functions are in this one.
     inlined: usize,
     known: Known,
+    /// What the parameters of functions inside this one stand for.
+    aliases: HashMap<VarId, Path>,
     /// Whether the code being written is unlikely to run.
     is_cold: bool,
     effects: Effects,
@@ -773,6 +797,12 @@ impl<'a> Generator<'a, '_> {
                 Val::Object(object)
             }
             ExprKind::Field(object, field) => {
+                if !self.known.fields.is_empty() {
+                    let path = Path::of(expr, &|var| self.find(var));
+                    if let Some(&value) = path.and_then(|path| self.known.fields.get(&path)) {
+                        return Val::Scalar(value);
+                    }
+                }
                 let object = self.reference(object);
                 self.read_field(object, *field, expr.ty, span)
             }
@@ -1067,15 +1097,30 @@ impl<'a> Generator<'a, '_> {
             return before;
         }
         vars.extend(set);
-        let mut lists = Vec::new();
+        let mut paths = Paths::default();
+        let find = |var| (!vars.contains(&var)).then(|| self.find(var)).flatten();
         for part in code {
-            crate::each_expr(part, &mut |expr| {
-                if let ExprKind::Index(list, _) | ExprKind::SetIndex { list, .. } = &expr.kind {
-                    lists.extend(Path::of(list, self.frame.base, &vars));
-                }
-            });
+            self.paths(part, &find, self.callers.len(), &mut paths);
         }
-        for path in lists {
+        if !effects.sets_fields {
+            for (path, ty) in paths.fields {
+                let Path::Field(object, field) = &path else {
+                    continue;
+                };
+                // Without an index on the way, the object is always there.
+                if path.has_index() || self.known.fields.contains_key(&path) {
+                    continue;
+                }
+                let missing = self.fail;
+                let object = self.follow(object, missing);
+                let Val::Scalar(value) = self.read_field(object, *field, ty, Span::default())
+                else {
+                    unreachable!("only numbers are noted");
+                };
+                self.known.fields.insert(path, value);
+            }
+        }
+        for path in paths.lists {
             if self.known.items.contains_key(&path) {
                 continue;
             }
@@ -1093,6 +1138,46 @@ impl<'a> Generator<'a, '_> {
             self.known.items.insert(path, (data, len));
         }
         before
+    }
+
+    /// Where a variable of the current function leads to.
+    fn find(&self, var: VarId) -> Option<Path> {
+        let var = self.frame.base as VarId + var;
+        Some(self.aliases.get(&var).cloned().unwrap_or(Path::Var(var)))
+    }
+
+    /// Collects the lists and the numbers in structs that code reads, also in
+    /// the small functions that will be copied into it.
+    fn paths(
+        &self,
+        code: &'a Expr,
+        find: &dyn Fn(VarId) -> Option<Path>,
+        depth: usize,
+        paths: &mut Paths,
+    ) {
+        crate::each_expr(code, &mut |expr| match &expr.kind {
+            ExprKind::Index(list, _) | ExprKind::SetIndex { list, .. } => {
+                paths.lists.extend(Path::of(list, find));
+            }
+            ExprKind::Field(..) if [TypeId::INT, TypeId::FLOAT].contains(&expr.ty) => {
+                paths
+                    .fields
+                    .extend(Path::of(expr, find).map(|path| (path, expr.ty)));
+            }
+            ExprKind::Call(id, args) => {
+                let Some(function) = self.small(*id, depth) else {
+                    return;
+                };
+                let changing = self.changes(&[&function.body]).0;
+                let args: Vec<_> = args.iter().map(|arg| Path::of(arg, find)).collect();
+                let find = |var: VarId| match args.get(var as usize) {
+                    Some(path) if !changing.contains(&var) => path.clone(),
+                    _ => None,
+                };
+                self.paths(&function.body, &find, depth + 1, paths);
+            }
+            _ => {}
+        });
     }
 
     /// Finds an object, or jumps to `missing`.
@@ -1145,7 +1230,7 @@ impl<'a> Generator<'a, '_> {
         if self.known.items.is_empty() || roots::allocates(index) {
             return None;
         }
-        let path = Path::of(list, self.frame.base, &HashSet::new())?;
+        let path = Path::of(list, &|var| self.find(var))?;
         self.known.items.get(&path).copied()
     }
 
@@ -1155,7 +1240,11 @@ impl<'a> Generator<'a, '_> {
             use ExprKind::{Bool, Float, Int, Var};
             matches!(expr.kind, Var(_) | Int(_) | Float(_) | Bool(_))
         };
-        if matches!(list.kind, ExprKind::Var(_)) || next.iter().all(is_silent) {
+        let mut can_miss = false;
+        crate::each_expr(list, &mut |expr| {
+            can_miss |= matches!(expr.kind, ExprKind::Index(..));
+        });
+        if !can_miss || next.iter().all(is_silent) {
             return;
         }
         let was_cold = std::mem::replace(&mut self.is_cold, true);
@@ -1390,7 +1479,7 @@ impl<'a> Generator<'a, '_> {
             });
         }
         if let Some(function) = self.inlinable(id) {
-            return self.inline(id, function, &values, expr);
+            return self.inline(id, function, args, &values, expr);
         }
         let flat = values.iter().flat_map(|&value| self.flatten(value));
         let values: Vec<Value> = [self.context].into_iter().chain(flat).collect();
@@ -1412,30 +1501,60 @@ impl<'a> Generator<'a, '_> {
         }
     }
 
-    /// Small functions are copied into their callers, which saves the call.
-    fn inlinable(&mut self, id: FuncId) -> Option<&'a Function> {
+    /// A function that is small enough to be copied into its callers.
+    fn small(&self, id: FuncId, depth: usize) -> Option<&'a Function> {
         const MAX_SIZE: usize = 80;
-        const MAX_TOTAL: usize = 600;
         const MAX_DEPTH: usize = 3;
         let function: &'a Function = self.bodies.get(&id)?;
         // A function that makes objects needs places for its roots.
-        if self.jit.functions[&id].effects.allocates || self.callers.len() >= MAX_DEPTH {
+        if self.jit.functions[&id].effects.allocates || depth >= MAX_DEPTH {
             return None;
         }
+        (size(function) <= MAX_SIZE).then_some(function)
+    }
+
+    /// Small functions are copied into their callers, which saves the call.
+    fn inlinable(&mut self, id: FuncId) -> Option<&'a Function> {
+        const MAX_TOTAL: usize = 600;
+        let function = self.small(id, self.callers.len())?;
         let chain = self.callers.iter().map(|caller| caller.0);
         if chain.chain([self.frame.id]).filter(|&f| f == id).count() > 2 {
             return None;
         }
-        let mut size = 0;
-        crate::each_expr(&function.body, &mut |_| size += 1);
-        if size > MAX_SIZE || self.inlined + size > MAX_TOTAL {
+        if self.inlined + size(function) > MAX_TOTAL {
             return None;
         }
-        self.inlined += size;
+        self.inlined += size(function);
         Some(function)
     }
 
-    fn inline(&mut self, id: FuncId, function: &'a Function, args: &[Val], expr: &Expr) -> Val {
+    /// What the parameters of a function stand for, as long as it runs.
+    fn aliases(&self, id: FuncId, function: &'a Function, args: &'a [Expr]) -> Vec<Option<Path>> {
+        let all: Vec<&Expr> = args.iter().collect();
+        let (vars, effects) = self.changes(&all);
+        if !vars.is_empty() || effects.replaces {
+            return Vec::new();
+        }
+        let changing = self.changes(&[&function.body]).0;
+        let replaces = self.jit.functions[&id].effects.replaces;
+        let alias = |(var, arg)| {
+            let path = Path::of(arg, &|var| self.find(var))?;
+            // The function can put another object where the path leads to.
+            let stays = !replaces || matches!(path, Path::Var(_));
+            (stays && !changing.contains(&(var as VarId))).then_some(path)
+        };
+        args.iter().enumerate().map(alias).collect()
+    }
+
+    fn inline(
+        &mut self,
+        id: FuncId,
+        function: &'a Function,
+        args: &'a [Expr],
+        values: &[Val],
+        expr: &Expr,
+    ) -> Val {
+        let aliases = self.aliases(id, function, args);
         let done = self.block();
         let results: Vec<Value> = parts(&self.layout(function.returns))
             .into_iter()
@@ -1452,8 +1571,12 @@ impl<'a> Generator<'a, '_> {
             let var = self.declare(ty);
             self.vars.push(var);
         }
+        for (var, path) in aliases.into_iter().enumerate() {
+            let var = (frame.base + var) as VarId;
+            self.aliases.extend(path.map(|path| (var, path)));
+        }
         let caller = std::mem::replace(&mut self.frame, frame);
-        for (var, &value) in args.iter().enumerate() {
+        for (var, &value) in values.iter().enumerate() {
             self.set_var(var as VarId, value);
         }
         let value = self.expr(&function.body);
@@ -1839,4 +1962,10 @@ impl<'a> Generator<'a, '_> {
         let place = self.b.ins().iadd_imm_s(object.address, offset);
         self.write(place, value);
     }
+}
+
+fn size(function: &Function) -> usize {
+    let mut size = 0;
+    crate::each_expr(&function.body, &mut |_| size += 1);
+    size
 }
