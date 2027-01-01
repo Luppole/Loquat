@@ -33,8 +33,8 @@ fn array(items: impl IntoIterator<Item = String>) -> String {
     format!("[{}]", items.join(", "))
 }
 
-fn text_or_null(text: Option<&String>) -> String {
-    text.map_or("null".into(), |text| quote(text))
+fn text_or_null(text: Option<&str>) -> String {
+    text.map_or("null".into(), quote)
 }
 
 /// All mistakes that were found together.
@@ -64,8 +64,8 @@ fn mistake(error: &Diagnostic) -> String {
         ("end_column", end_column.to_string()),
         ("code", quote(code.trim())),
         ("message", quote(&error.message)),
-        ("hint", text_or_null(error.hint.as_ref())),
-        ("replacement", text_or_null(error.fix.as_ref())),
+        ("hint", text_or_null(error.hint.as_deref())),
+        ("replacement", text_or_null(error.fix.as_deref())),
         ("trace", array(trace)),
     ])
 }

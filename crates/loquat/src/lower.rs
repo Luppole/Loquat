@@ -1437,7 +1437,7 @@ impl Lowerer<'_, '_> {
                 let hint = better.map(|b| format!("did you mean `{b}`?"));
                 let result = self.mistake(name.span, message, &hint.unwrap_or_default());
                 if let Some(problem) = self.problems.last_mut() {
-                    problem.diagnostic.fix = better.map(str::to_string);
+                    problem.diagnostic.fix = better.map(Into::into);
                 }
                 result
             }

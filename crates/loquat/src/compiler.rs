@@ -782,7 +782,7 @@ impl Compiler<'_> {
                 let mut diagnostic = problem.diagnostic.clone();
                 if !problem.is_mistake {
                     let note = format!("`{}` is a `fast` function", result.name);
-                    diagnostic.message = format!("{}, but {note}", diagnostic.message);
+                    diagnostic.message = format!("{}, but {note}", diagnostic.message).into();
                 }
                 self.errors.push(diagnostic);
             }
