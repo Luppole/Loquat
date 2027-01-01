@@ -1,0 +1,97 @@
+# Statistics over lists of numbers.
+
+fast fn assert_some(n: int, needed: int) {
+    if n < needed { throw Error("there are too few numbers for this") }
+}
+
+fast fn mean(xs: [float]) -> float {
+    assert_some(len(xs), 1)
+    sum(xs) / len(xs)
+}
+
+# The variance of a sample, which divides by one less than the count.
+fast fn variance(xs: [float]) -> float {
+    assert_some(len(xs), 2)
+    let center = mean(xs)
+    var total = 0.0
+    for x in xs { total += (x - center) ** 2 }
+    total / (len(xs) - 1)
+}
+
+# The standard deviation of a sample.
+fast fn deviation(xs: [float]) -> float => sqrt(variance(xs))
+
+# The value below which a share `q` of the numbers lies, from 0 to 1.
+fast fn quantile(xs: [float], q: float) -> float {
+    assert_some(len(xs), 1)
+    if q < 0.0 or q > 1.0 { throw Error("a quantile is between 0 and 1") }
+    let sorted = xs.sort()
+    let place = q * (len(sorted) - 1)
+    let below = floor(place)
+    let above = min(below + 1, len(sorted) - 1)
+    sorted[below] + (sorted[above] - sorted[below]) * (place - below)
+}
+
+fast fn median(xs: [float]) -> float => quantile(xs, 0.5)
+
+fast fn covariance(xs: [float], ys: [float]) -> float {
+    if len(xs) != len(ys) { throw Error("both lists need the same length") }
+    assert_some(len(xs), 2)
+    let x = mean(xs)
+    let y = mean(ys)
+    var total = 0.0
+    for i in 0..len(xs) { total += (xs[i] - x) * (ys[i] - y) }
+    total / (len(xs) - 1)
+}
+
+# From -1 for opposite to 1 for the same direction.
+fast fn correlation(xs: [float], ys: [float]) -> float {
+    covariance(xs, ys) / (deviation(xs) * deviation(ys))
+}
+
+struct Line(slope: float, start: float) {
+    fn at(self, x: float) -> float => self.start + self.slope * x
+}
+
+# The line that fits points best.
+fast fn fit_line(xs: [float], ys: [float]) -> Line {
+    let slope = covariance(xs, ys) / variance(xs)
+    Line(slope, mean(ys) - slope * mean(xs))
+}
+
+# How many numbers are in each of `bins` equal parts between `low` and `high`.
+fast fn histogram(xs: [float], low: float, high: float, bins: int) -> [int] {
+    let out = [0] * bins
+    for x in xs {
+        if x < low or x > high { continue }
+        let bin = floor((x - low) / (high - low) * bins)
+        out[min(bin, bins - 1)] += 1
+    }
+    out
+}
+
+# A random number from the normal distribution.
+fast fn random_normal(center: float, deviation: float) -> float {
+    let radius = sqrt(-2.0 * log(1.0 - random()))
+    center + deviation * radius * cos(2.0 * pi * random())
+}
+
+test "averages" {
+    assert mean([1, 2, 3, 4]) == 2.5 and median([5, 1, 3]) == 3.0 and median([4, 1]) == 2.5
+    assert fixed(variance([2, 4, 4, 4, 5, 5, 7, 9]), 4) == "4.5714"
+    assert quantile([1, 2, 3, 4, 5], 0.25) == 2.0
+    assert "too few" in try { str(mean([])) } catch e { e.message }
+}
+
+test "two lists" {
+    let line = fit_line([0, 1, 2], [1, 3, 5])
+    assert line.slope == 2.0 and line.at(10) == 21.0
+    assert abs(correlation([1, 2, 3], [-1, -2, -3]) + 1) < 1e-12
+}
+
+test "random numbers" {
+    seed(1)
+    let xs = [random_normal(10, 2) for _ in 0..20_000]
+    assert abs(mean(xs) - 10) < 0.1 and abs(deviation(xs) - 2) < 0.1
+    assert sum(histogram(xs, -100, 100, 10)) == 20_000
+}
