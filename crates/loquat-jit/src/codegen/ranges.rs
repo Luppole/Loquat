@@ -16,6 +16,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{InstBuilder, Value};
 use loquat::ast::BinOp;
 use loquat::ir::{Builtin, Expr, ExprKind, VarId, NEVER};
+use loquat::machine::Layout;
 use loquat::types::TypeId;
 
 use super::{Generator, Path, Val};
@@ -29,7 +30,21 @@ type Place = (usize, *const Expr);
 
 /// What needs no check in the current loop.
 #[derive(Default)]
-pub(super) struct Proven(HashSet<Place>);
+pub(super) struct Proven {
+    places: HashSet<Place>,
+    /// Arithmetic with the same result in every round.
+    results: HashMap<Place, Value>,
+    /// Where items are. In `i * width + j`, only `j` changes, so the rest goes
+    /// into an address before the loop.
+    addresses: HashMap<Place, Address>,
+}
+
+#[derive(Clone, Copy)]
+struct Address {
+    base: Value,
+    /// The part of the index that is not in `base`.
+    index: *const Expr,
+}
 
 /// Gives every function that is copied into another one a number.
 #[derive(Default)]
@@ -134,7 +149,32 @@ impl<'a> Generator<'a, '_> {
 
     /// Whether an expression needs no check.
     pub(super) fn is_proven(&self, expr: *const Expr) -> bool {
-        self.proven.0.contains(&(self.copies.current, expr))
+        self.proven.places.contains(&(self.copies.current, expr))
+    }
+
+    /// The result of arithmetic that stays the same during the loop.
+    pub(super) fn proven_result(&self, expr: *const Expr) -> Option<Value> {
+        let place = (self.copies.current, expr);
+        self.proven.results.get(&place).copied()
+    }
+
+    /// The place of an item whose index needs no check.
+    pub(super) fn proven_place(&mut self, expr: &'a Expr, index: &'a Expr, ty: TypeId) -> Value {
+        let place = (self.copies.current, std::ptr::from_ref(expr));
+        let address = self.proven.addresses[&place];
+        let mut index = index;
+        while !std::ptr::eq(index, address.index) {
+            let ExprKind::Binary(_, left, right) = &index.kind else {
+                unreachable!("the rest of the index is a part of it");
+            };
+            let mut is_left = false;
+            crate::each_expr(left, &mut |part| {
+                is_left |= std::ptr::eq(part, address.index)
+            });
+            index = if is_left { left } else { right };
+        }
+        let index = self.scalar(index);
+        self.item_place(address.base, index, ty)
     }
 
     fn require(&mut self, condition: Value, proof: &mut Proof) {
@@ -163,7 +203,7 @@ impl<'a> Generator<'a, '_> {
                 if then.ty == NEVER && is_guard(then, scope.copy != 0) =>
             {
                 if self.is_never(condition, scope, proof) {
-                    proof.proven.0.insert((scope.copy, expr));
+                    proof.proven.places.insert((scope.copy, expr));
                     return;
                 }
             }
@@ -208,17 +248,42 @@ impl<'a> Generator<'a, '_> {
         proof: &mut Proof,
     ) -> bool {
         let path = Path::of(list, &|var| scope.paths.get(&var).cloned());
-        let Some(&(_, len)) = path.and_then(|path| self.known.items.get(&path)) else {
+        let Some(&(data, len)) = path.and_then(|path| self.known.items.get(&path)) else {
             return false;
         };
         let Some(ends) = self.ends(index, scope, proof) else {
             return false;
         };
+        let Layout::List(item) = self.layout(list.ty) else {
+            return false;
+        };
+        let mut address = Address { base: data, index };
+        let mut rest = index;
+        while let ExprKind::Binary(BinOp::Add, left, right) = &rest.kind {
+            let result = |expr: &Expr| match expr.kind {
+                // Adding these here costs nothing during the loop.
+                ExprKind::Var(var) => {
+                    let ends = scope.ends.get(&var).filter(|ends| ends.same);
+                    ends.map(|ends| ends.first)
+                }
+                _ => proof.proven.results.get(&(scope.copy, expr)).copied(),
+            };
+            let (stays, grows) = match (result(left), result(right)) {
+                (Some(stays), None) => (stays, right),
+                (None, Some(stays)) => (stays, left),
+                _ => break,
+            };
+            let offset = self.item_offset(stays, item);
+            address.base = self.b.ins().iadd(address.base, offset);
+            address.index = &**grows;
+            rest = grows;
+        }
+        proof.proven.addresses.insert((scope.copy, expr), address);
         for value in ends.values() {
             let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, value, len);
             self.require(inside, proof);
         }
-        proof.proven.0.insert((scope.copy, expr));
+        proof.proven.places.insert((scope.copy, expr));
         proof.indexes += 1;
         true
     }
@@ -252,7 +317,10 @@ impl<'a> Generator<'a, '_> {
                     true => first,
                     false => self.checked(*op, left.last, right.last, proof),
                 };
-                proof.proven.0.insert((scope.copy, expr));
+                proof.proven.places.insert((scope.copy, expr));
+                if same {
+                    proof.proven.results.insert((scope.copy, expr), first);
+                }
                 Some(Ends { first, last, same })
             }
             _ => None,
@@ -321,7 +389,7 @@ impl Ends {
 
 /// Whether code that leaves the usual way looks like it is for rare cases: it
 /// fails, or returns early from a small function.
-fn is_guard(then: &Expr, in_copy: bool) -> bool {
+pub(super) fn is_guard(then: &Expr, in_copy: bool) -> bool {
     let mut fails = false;
     let mut goes_on = false;
     crate::each_expr(then, &mut |expr| match expr.kind {
