@@ -3,6 +3,16 @@
 #![forbid(unsafe_code)]
 
 pub mod ast;
+pub mod bytecode;
+pub mod context;
 pub mod diagnostic;
+pub mod heap;
+mod host;
 pub mod lexer;
+pub mod map;
+pub mod natives;
 pub mod parser;
+pub mod symbol;
+pub mod value;
+
+pub use host::Host;

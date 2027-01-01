@@ -191,6 +191,27 @@ pub fn suggest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         .map(|(_, c)| c)
 }
 
+pub fn count(n: usize, noun: &str) -> String {
+    match n {
+        1 => format!("1 {noun}"),
+        n => format!("{n} {noun}s"),
+    }
+}
+
+/// Explains a call with the wrong number of arguments.
+pub fn arity_message(name: &str, required: usize, params: usize, args: usize) -> String {
+    let wanted = if required == params {
+        count(params, "argument")
+    } else {
+        format!("{required} to {}", count(params, "argument"))
+    };
+    let given = match args {
+        1 => "1 was given".to_string(),
+        n => format!("{n} were given"),
+    };
+    format!("`{name}` takes {wanted}, but {given}")
+}
+
 /// Levenshtein distance, counting a swap of two neighbors as one edit.
 fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
