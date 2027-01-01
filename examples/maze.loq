@@ -1,0 +1,89 @@
+# Carves a random maze, and finds the shortest way through it.
+
+struct Point(x, y) {
+    fn +(self, other) => Point(self.x + other.x, self.y + other.y)
+    fn *(self, n) => Point(self.x * n, self.y * n)
+}
+
+let directions = [Point(0, -1), Point(1, 0), Point(0, 1), Point(-1, 0)]
+
+struct Maze(width, height, open) {
+    # Cells sit at odd positions, with walls between them.
+    fn carve(width, height) {
+        let start = Point(1, 1)
+        let open = {}
+        open[start] = true
+        let trail = [start]
+        while len(trail) > 0 {
+            let here = trail.last()
+            let choices = directions |> filter(fn(d) {
+                let cell = here + d * 2
+                cell.x in 1..width and cell.y in 1..height and cell not in open
+            })
+            if choices == [] {
+                trail.pop()
+                continue
+            }
+            let way = choices[random_int(0, len(choices) - 1)]
+            open[here + way] = true
+            open[here + way * 2] = true
+            trail.push(here + way * 2)
+        }
+        Maze(width, height, open)
+    }
+
+    # A breadth first search. Remembers where it came from.
+    fn solve(self, start, goal) {
+        let origin = {}
+        origin[start] = nil
+        var edge = [start]
+        while goal not in origin and len(edge) > 0 {
+            let next = []
+            for here in edge {
+                for d in directions {
+                    let cell = here + d
+                    if cell in self.open and cell not in origin {
+                        origin[cell] = here
+                        next.push(cell)
+                    }
+                }
+            }
+            edge = next
+        }
+        let path = {}
+        var cell = goal
+        while cell != nil {
+            path[cell] = true
+            cell = origin[cell]
+        }
+        path
+    }
+
+    fn draw(self, path) {
+        for y in 0..self.height {
+            let row = 0..self.width |> map(fn(x) {
+                let cell = Point(x, y)
+                if cell in path {
+                    "\e[38;5;214m██"
+                } else if cell in self.open {
+                    "  "
+                } else {
+                    "\e[38;5;65m██"
+                }
+            })
+            print(row.join() + "\e[0m")
+        }
+    }
+}
+
+let maze = Maze.carve(35, 17)
+let path = maze.solve(Point(1, 1), Point(33, 15))
+maze.draw(path)
+print("{len(path)} steps")
+
+test "a path connects both corners" {
+    let maze = Maze.carve(9, 9)
+    let path = maze.solve(Point(1, 1), Point(7, 7))
+    assert Point(1, 1) in path and Point(7, 7) in path
+    assert all(path, fn(cell) => cell in maze.open)
+}
