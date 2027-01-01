@@ -168,3 +168,60 @@ Reading a key that is not there is an error. Use `get` when it may be missing.
 Two lists, maps or structs are equal when their contents are.
 
 The [library reference](library.md) lists everything that works on them.
+
+## Functions
+
+```loq
+fn area(width, height = width) {
+    width * height
+}
+fn double(x) => x * 2
+let triple = fn(x) => x * 3
+print(area(3), area(3, 4), double(5), triple(5))   # prints: 9 12 10 15
+```
+
+A function gives the value of its last expression, or that of `return`. The
+default of a parameter can use the parameters before it.
+
+Functions are values, and they can use the variables around them:
+
+```loq
+fn counter() {
+    var n = 0
+    fn() { n += 1; n }
+}
+let next = counter()
+next()
+print(next(), next())   # prints: 2 3
+```
+
+Functions at the top level can be called before the line that declares them. A call
+in tail position, which is the last thing a function does, uses no stack:
+
+```loq
+fn sum_to(n, total = 0) {
+    if n == 0 { return total }
+    sum_to(n - 1, total + n)
+}
+print(sum_to(100_000))   # prints: 5000050000
+```
+
+## Pipes and methods
+
+`x |> f(y)` means `f(x, y)`. It turns nested calls into a list of steps.
+
+```loq
+1..=10
+    |> filter(fn(n) => n % 2 == 1)
+    |> map(fn(n) => n ** 2)
+    |> sum
+    |> print   # prints: 165
+```
+
+Library functions also work as methods, and methods of built-in types also work
+as functions, so choose what reads best:
+
+```loq
+print([3, 1, 2].sort(), sort([3, 1, 2]))   # prints: [1, 2, 3] [1, 2, 3]
+print("a,b".split(","), "a,b" |> split(","))   # prints: ["a", "b"] ["a", "b"]
+```
