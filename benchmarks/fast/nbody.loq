@@ -1,0 +1,52 @@
+# Structs with float fields: planets that attract each other.
+struct Body(x: float, y: float, z: float, vx: float, vy: float, vz: float, mass: float)
+
+fast fn advance(bodies: [Body], dt: float, steps: int) {
+    for _ in 0..steps {
+        for i in 0..len(bodies) {
+            let a = bodies[i]
+            for j in i + 1..len(bodies) {
+                let b = bodies[j]
+                let dx = a.x - b.x
+                let dy = a.y - b.y
+                let dz = a.z - b.z
+                let squared = dx * dx + dy * dy + dz * dz
+                let pull = dt / (squared * sqrt(squared))
+                a.vx -= dx * b.mass * pull
+                a.vy -= dy * b.mass * pull
+                a.vz -= dz * b.mass * pull
+                b.vx += dx * a.mass * pull
+                b.vy += dy * a.mass * pull
+                b.vz += dz * a.mass * pull
+            }
+        }
+        for b in bodies {
+            b.x += dt * b.vx
+            b.y += dt * b.vy
+            b.z += dt * b.vz
+        }
+    }
+}
+
+fast fn energy(bodies: [Body]) -> float {
+    var total = 0.0
+    for i in 0..len(bodies) {
+        let a = bodies[i]
+        total += 0.5 * a.mass * (a.vx ** 2 + a.vy ** 2 + a.vz ** 2)
+        for j in i + 1..len(bodies) {
+            let b = bodies[j]
+            total -= a.mass * b.mass / sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
+        }
+    }
+    total
+}
+
+let bodies = [
+    Body(0, 0, 0, 0, 0, 0, 39.5),
+    Body(4.84, -1.16, -0.10, 0.60, 2.81, -0.02, 0.037),
+    Body(8.34, 4.12, -0.40, -1.01, 1.81, 0.008, 0.011),
+    Body(12.89, -15.11, -0.22, 1.08, 0.86, -0.01, 0.0017),
+    Body(15.37, -25.9, 0.179, 0.979, 0.594, -0.034, 0.002),
+]
+advance(bodies, 0.01, 1_000_000)
+print(energy(bodies))

@@ -1,0 +1,26 @@
+# Float arithmetic in a tight loop.
+fast fn steps(cx: float, cy: float, limit: int) -> int {
+    var x = 0.0
+    var y = 0.0
+    for i in 0..limit {
+        let x2 = x * x
+        let y2 = y * y
+        if x2 + y2 > 4.0 { return i }
+        y = 2.0 * x * y + cy
+        x = x2 - y2 + cx
+    }
+    limit
+}
+
+fast fn inside(size: int, limit: int) -> int {
+    var count = 0
+    for row in 0..size {
+        for column in 0..size {
+            let n = steps(3.0 * column / size - 2.25, 3.0 * row / size - 1.5, limit)
+            if n == limit { count += 1 }
+        }
+    }
+    count
+}
+
+print(inside(500, 1000))
